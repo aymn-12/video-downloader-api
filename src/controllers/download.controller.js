@@ -1,0 +1,379 @@
+import path from "path";
+import fs   from "fs";
+import { getVideoInfo } from "../services/downloader/ytdlp.service.js";
+import { getCachedInfo, setCachedInfo } from "../services/cache/info.cache.js";
+import { Download }       from "../models/Download.model.js";
+import { User }           from "../models/User.model.js";
+import { detectPlatform } from "../utils/detectPlatform.js";
+import { AppError }       from "../utils/AppError.js";
+import { asyncHandler }   from "../utils/asyncHandler.js";
+import { logger }         from "../utils/logger.js";
+
+// POST /api/v1/download/info
+export const fetchInfo = asyncHandler(async (req, res) => {
+  const { url } = req.body;
+
+  // ── 1. Try Redis cache ────────────────────────────────────
+  const cached = await getCachedInfo(url);
+  if (cached) {
+    return res.json({
+      status:  "success",
+      cached:  true,
+      data:    cached,
+    });
+  }
+
+  // ── 2. Cache miss → call yt-dlp ──────────────────────────
+  const info = await getVideoInfo(url);
+
+  const data = {
+    title:     info.title,
+    thumbnail: info.thumbnail,
+    duration:  info.duration,
+    platform:  detectPlatform(url),
+    uploader:  info.uploader,
+    formats:   (info.formats || [])
+      .filter((f) => {
+        // Must have at least video or audio
+        if (f.vcodec === "none" && f.acodec === "none") return false;
+        
+        // Exclude playlists/manifests (m3u8, mpd) because browsers can't download them directly
+        const isPlaylist = 
+          f.protocol?.includes("m3u8") || 
+          f.protocol?.includes("dash") || 
+          f.url?.includes(".m3u8") || 
+          f.url?.includes(".mpd") ||
+          f.url?.includes("manifest.googlevideo.com") ||
+          f.url?.includes("hls_playlist");
+          
+        return !isPlaylist;
+      })
+      .map((f) => ({
+        formatId: f.format_id,
+        ext:      f.ext,
+        quality:  (f.height ? `${f.height}p` : f.format_note) || "normal",
+        filesize: f.filesize || f.filesize_approx || 0,
+        hasVideo: f.vcodec !== "none",
+        hasAudio: f.acodec !== "none",
+        url:      f.url,
+        requiresMerge: false
+      })),
+  };
+
+  // Inject synthetic high-quality combined formats for YouTube if they exist as video-only streams
+  if (data.platform === "youtube") {
+    const rawFormats = info.formats || [];
+    const bestAudio = rawFormats.find(f => f.acodec !== "none" && f.vcodec === "none");
+    
+    if (bestAudio) {
+      const highQualities = [480, 720, 1080, 1440, 2160];
+      highQualities.forEach(h => {
+        const videoStream = rawFormats.find(f => f.height === h && f.vcodec !== "none");
+        if (videoStream) {
+          data.formats.push({
+            formatId: `${videoStream.format_id}+${bestAudio.format_id}`,
+            ext: "mp4",
+            quality: `${h}p`,
+            filesize: (videoStream.filesize || videoStream.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0),
+            hasVideo: true,
+            hasAudio: true,
+            url: "", // No direct URL, requires merging
+            requiresMerge: true
+          });
+        }
+      });
+    }
+  }
+
+  // ── 3. Store in Redis (fire-and-forget, don't block) ─────
+  setCachedInfo(url, data);
+
+  res.json({ status: "success", cached: false, data });
+});
+
+// POST /api/v1/download/start  — logs to history, returns immediately
+export const startDownload = asyncHandler(async (req, res) => {
+  const { url, quality = "best", format = "mp4", fileSize, title, thumbnail, platform: plat, duration } = req.body;
+  const platform = plat || detectPlatform(url);
+
+  await Download.create({
+    user:      req.user?._id || null,
+    url,
+    platform,
+    title,
+    thumbnail,
+    duration,
+    quality,
+    format,
+    fileSize,
+    status:    "done",           // direct download — always "done" from server's perspective
+    ip:        req.ip,
+    userAgent: req.headers["user-agent"],
+  });
+
+  if (req.user) {
+    await User.findByIdAndUpdate(req.user._id, {
+      $inc: { downloadCount: 1 },
+      lastDownloadAt: new Date(),
+    });
+  }
+
+  logger.info(`[download] logged direct download for ${req.user ? req.user._id : "guest"} | ${platform}`);
+
+  res.status(202).json({ status: "success", message: "Logged" });
+});
+
+// GET /api/v1/download/status/:downloadId
+export const getDownloadStatus = asyncHandler(async (req, res, next) => {
+  const record = await Download.findOne({
+    _id:  req.params.downloadId,
+  });
+  if (!record) return next(new AppError("Download not found", 404));
+
+  res.json({ status: "success", data: record });
+});
+
+// GET /api/v1/download/file/:downloadId  (stream الملف للمستخدم)
+export const streamFile = asyncHandler(async (req, res, next) => {
+  const record = await Download.findOne({
+    _id:  req.params.downloadId,
+  });
+
+  if (!record)               return next(new AppError("Download not found", 404));
+  if (record.status !== "done") return next(new AppError("File not ready yet", 400));
+  if (!record.filePath)      return next(new AppError("File path missing", 500));
+  if (!fs.existsSync(record.filePath))
+    return next(new AppError("File expired or deleted", 410));
+
+  const filename = `${record.title || record._id}.${record.format}`;
+  res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);
+  res.setHeader("Content-Type",        record.format === "mp3" ? "audio/mpeg" : "video/mp4");
+  if (record.fileSize)
+    res.setHeader("Content-Length", record.fileSize);
+
+  const stream = fs.createReadStream(record.filePath);
+  stream.pipe(res);
+  stream.on("close", () => {
+    const TTL = Number(process.env.FILE_TTL_MINUTES || 15) * 60 * 1000;
+    scheduleDelete(record.filePath, TTL);
+  });
+  stream.on("error", (err) => {
+    logger.error("[stream] error:", err.message);
+    if (!res.headersSent) res.status(500).json({ message: "Stream error" });
+  });
+});
+
+import axios from "axios";
+
+// GET /api/v1/download/proxy?url=...&ext=mp4&title=... OR ?data=base64
+export const proxyDownload = asyncHandler(async (req, res, next) => {
+  let url, ext, title;
+
+  if (req.query.data) {
+    try {
+      const decoded = JSON.parse(Buffer.from(req.query.data, "base64").toString("utf-8"));
+      url = decoded.url;
+      ext = decoded.ext || "mp4";
+      title = decoded.title || "video";
+    } catch (e) {
+      return next(new AppError("Invalid data payload", 400));
+    }
+  } else {
+    url = req.query.url;
+    ext = req.query.ext || "mp4";
+    title = req.query.title || "video";
+  }
+
+  if (!url) return next(new AppError("Direct URL is required", 400));
+
+  try {
+    const headers = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    };
+    if (req.headers.range) {
+      headers["Range"] = req.headers.range;
+    }
+
+    const response = await axios({
+      method: "GET",
+      url: url,
+      responseType: "stream",
+      headers,
+      validateStatus: (status) => status >= 200 && status < 400,
+    });
+
+    const safeTitle = encodeURIComponent(title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
+    
+    res.status(response.status); // Forward 200 or 206
+    res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.${ext}"`);
+    res.setHeader("Accept-Ranges", "bytes");
+
+    ["content-type", "content-length", "content-range"].forEach(h => {
+      if (response.headers[h]) res.setHeader(h, response.headers[h]);
+    });
+
+    response.data.pipe(res);
+  } catch (err) {
+    logger.error(`[proxy] Error proxying file: ${err.message}`);
+    if (!res.headersSent) res.status(500).json({ message: "Failed to download file" });
+  }
+});
+
+import { downloadVideo } from "../services/downloader/ytdlp.service.js";
+import crypto from "crypto";
+
+global.downloadTasks = global.downloadTasks || new Map();
+
+// GET /api/v1/download/process?url=...&formatId=...&title=...
+export const processDownload = asyncHandler(async (req, res, next) => {
+  const { url, formatId, title = "video" } = req.query;
+  if (!url || !formatId) return next(new AppError("URL and formatId are required", 400));
+
+  try {
+    const result = await downloadVideo(url, { formatId });
+    
+    if (!result || !result.filePath) {
+      return next(new AppError("Failed to process video on server", 500));
+    }
+
+    const safeTitle = encodeURIComponent(title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.mp4"`);
+    res.setHeader("Content-Type", "video/mp4");
+    if (result.fileSize) res.setHeader("Content-Length", result.fileSize);
+
+    const stream = fs.createReadStream(result.filePath);
+    stream.pipe(res);
+
+    stream.on("close", () => fs.unlink(result.filePath, () => {}));
+    stream.on("error", () => fs.unlink(result.filePath, () => {}));
+  } catch (err) {
+    logger.error(`[process] Error processing file: ${err.message}`);
+    if (!res.headersSent) res.status(500).json({ message: "Failed to process video" });
+  }
+});
+
+// POST /api/v1/download/process-async
+export const processAsyncDownload = asyncHandler(async (req, res, next) => {
+  const { url, formatId, title = "video" } = req.body;
+  if (!url || !formatId) return next(new AppError("URL and formatId are required", 400));
+
+  const taskId = crypto.randomUUID();
+  global.downloadTasks.set(taskId, {
+    status: "preparing",
+    percent: 0,
+    speed: "",
+    eta: "",
+    title,
+  });
+
+  res.status(202).json({ status: "success", taskId });
+
+  // Process asynchronously
+  downloadVideo(url, { formatId }, (pct, eta, speed) => {
+    const task = global.downloadTasks.get(taskId);
+    if (task) {
+      task.status = "downloading";
+      task.percent = pct;
+      task.eta = eta;
+      task.speed = speed;
+      
+      // If yt-dlp percent jumps back to 0 or sits at 100 but not finished, it might be merging
+      if (pct === 100) {
+        task.status = "merging";
+      }
+    }
+  }).then(result => {
+    const task = global.downloadTasks.get(taskId);
+    if (task && result && result.filePath) {
+      task.status = "done";
+      task.filePath = result.filePath;
+      task.fileSize = result.fileSize;
+      
+      // Auto-cleanup task and file after 10 minutes if not downloaded
+      setTimeout(() => {
+        if (global.downloadTasks.has(taskId)) {
+          fs.unlink(result.filePath, () => {});
+          global.downloadTasks.delete(taskId);
+        }
+      }, 10 * 60 * 1000);
+    } else if (task) {
+      task.status = "error";
+      task.error = "Failed to process video";
+    }
+  }).catch(err => {
+    const task = global.downloadTasks.get(taskId);
+    if (task) {
+      task.status = "error";
+      task.error = err.message;
+    }
+    logger.error(`[processAsync] Error: ${err.message}`);
+  });
+});
+
+// GET /api/v1/download/progress/:taskId
+export const getTaskProgress = asyncHandler(async (req, res, next) => {
+  const task = global.downloadTasks.get(req.params.taskId);
+  if (!task) return res.status(404).json({ message: "Task not found or expired" });
+  res.json({ status: "success", data: {
+    status: task.status,
+    percent: task.percent,
+    speed: task.speed,
+    eta: task.eta,
+    error: task.error
+  }});
+});
+
+// GET /api/v1/download/file-task/:taskId
+export const downloadTaskFile = asyncHandler(async (req, res, next) => {
+  const taskId = req.params.taskId;
+  const task = global.downloadTasks.get(taskId);
+  
+  if (!task) return next(new AppError("Task not found or expired", 404));
+  if (task.status !== "done") return next(new AppError("File not ready yet", 400));
+  if (!task.filePath || !fs.existsSync(task.filePath)) return next(new AppError("File expired or deleted", 410));
+
+  const safeTitle = encodeURIComponent(task.title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
+  res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.mp4"`);
+  res.setHeader("Content-Type", "video/mp4");
+  if (task.fileSize) res.setHeader("Content-Length", task.fileSize);
+
+  const stream = fs.createReadStream(task.filePath);
+  stream.pipe(res);
+
+  stream.on("close", () => {
+    fs.unlink(task.filePath, () => {});
+    global.downloadTasks.delete(taskId);
+  });
+  stream.on("error", () => {
+    fs.unlink(task.filePath, () => {});
+    global.downloadTasks.delete(taskId);
+  });
+});
+
+// GET /api/v1/download/thumbnail?url=...
+export const proxyThumbnail = asyncHandler(async (req, res) => {
+  const { url } = req.query;
+  if (!url) return res.status(400).send("URL required");
+
+  try {
+    const isInsta = url.includes("instagram.com");
+    const response = await axios({
+      method: "GET",
+      url,
+      responseType: "stream",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        ...(isInsta ? { "Referer": "https://www.instagram.com/" } : {}),
+        "Accept": "image/webp,image/apng,image/*,*/*;q=0.8"
+      }
+    });
+
+    if (response.headers["content-type"]) res.setHeader("Content-Type", response.headers["content-type"]);
+    res.setHeader("Cache-Control", "public, max-age=86400"); // 24 hours caching
+
+    response.data.pipe(res);
+  } catch (err) {
+    logger.error(`[thumbnail] Error proxying thumbnail: ${err.message}`);
+    res.status(404).send();
+  }
+});

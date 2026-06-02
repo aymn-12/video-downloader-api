@@ -1,0 +1,178 @@
+import { spawn }      from "child_process";
+import path           from "path";
+import { v4 as uuid } from "uuid";
+import { logger }     from "../../utils/logger.js";
+import { AppError }   from "../../utils/AppError.js";
+import { isNSFW }     from "../../utils/nsfwFilter.js";
+
+import ffmpegStatic   from "ffmpeg-static";
+
+const YTDLP  = process.env.YTDLP_PATH ? path.resolve(process.env.YTDLP_PATH) : "yt-dlp";
+const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : path.resolve("./temp/downloads");
+
+/** استخرج معلومات الفيديو بدون تنزيل */
+export const getVideoInfo = (url) =>
+  new Promise((resolve, reject) => {
+    let output = "";
+    let errOut = "";
+
+    const proc = spawn(YTDLP, [
+      "--dump-json",
+      "--no-playlist",
+      "--no-warnings",
+      "--socket-timeout", "15",
+      url,
+    ]);
+
+    proc.stdout.on("data", (d) => (output += d.toString()));
+    proc.stderr.on("data", (d) => (errOut += d.toString()));
+    proc.on("close", (code) => {
+      if (code !== 0) {
+        logger.error(`[yt-dlp info] exit ${code}: ${errOut}`);
+        
+        // Extract the actual error message from yt-dlp if available
+        let userError = "Failed to process this URL. It might be private, deleted, or unsupported.";
+        if (errOut) {
+          const match = errOut.match(/ERROR:\s*(.+)/i);
+          if (match && match[1]) {
+            const rawError = match[1].trim();
+            
+            // Translate common errors to professional English
+            if (rawError.includes("No video could be found in this tweet")) {
+              userError = "Sorry, we couldn't find a video at this link. The content might be private, deleted, or requires login.";
+            } else if (rawError.includes("Sign in to confirm your age") || rawError.includes("age restricted")) {
+              userError = "Sorry, this video is age-restricted and cannot be accessed as a guest.";
+            } else if (rawError.includes("Private video")) {
+              userError = "This video is private and cannot be downloaded.";
+            } else if (rawError.includes("Video unavailable") || rawError.includes("has been removed")) {
+              userError = "This video is no longer available or has been deleted.";
+            } else if (rawError.includes("Unsupported URL")) {
+              userError = "This URL is unsupported or does not contain a video.";
+            } else if (rawError.includes("Video #1 is unavailable")) {
+              userError = "Sorry, this link contains only images, and we only support video downloads.";
+            } else if (rawError.includes("This content isn't available to everyone") || rawError.includes("login") || rawError.includes("logged-in")) {
+              userError = "This content is restricted (e.g., private or age-restricted) and cannot be accessed.";
+            } else if (rawError.includes("timed out") || rawError.includes("HTTPSConnectionPool") || rawError.includes("Name or service not known")) {
+              userError = "Connection to the platform timed out or failed. The site might be temporarily unreachable. Please try again.";
+            } else {
+              // Strip prefixes like [twitter] or [youtube]
+              userError = rawError.replace(/^\[.*?\]\s*(?:\d+:\s*)?/, "");
+            }
+          }
+        }
+
+        return reject(new AppError(userError, 400));
+      }
+      try {
+        const info = JSON.parse(output.trim());
+        
+        // Block NSFW content based on metadata
+        if (isNSFW(info)) {
+          logger.warn(`[NSFW Blocked] URL: ${url}, Title: ${info.title}`);
+          return reject(new AppError("Sorry, this content violates our policy and cannot be downloaded.", 403));
+        }
+
+        resolve(info);
+      } catch (err) {
+        reject(new AppError("Failed to parse video info", 500));
+      }
+    });
+
+    // timeout 60s
+    setTimeout(() => { proc.kill(); reject(new Error("Info fetch timed out")); }, 60_000);
+  });
+
+/**
+ * نزّل الفيديو
+ * @param {string}   url
+ * @param {{ quality?: string, format?: string, cookies?: string }} opts
+ * @param {(pct: number, eta: string, speed: string) => void} onProgress
+ * @returns {Promise<{ filePath: string, title: string, fileSize: number }>}
+ */
+export const downloadVideo = (url, opts = {}, onProgress) =>
+  new Promise((resolve, reject) => {
+    const id     = uuid();
+    const outTpl = path.join(TMPDIR, `${id}.%(ext)s`);
+
+    let fmt;
+    if (opts.formatId) {
+      fmt = opts.formatId;
+    } else if (opts.quality === "audio") {
+      fmt = "bestaudio/best";
+    } else if (opts.quality === "1080p") {
+      fmt = "bestvideo[height<=1080][ext=mp4]+bestaudio/best";
+    } else if (opts.quality === "720p") {
+      fmt = "bestvideo[height<=720][ext=mp4]+bestaudio/best";
+    } else if (opts.quality === "480p") {
+      fmt = "bestvideo[height<=480][ext=mp4]+bestaudio/best";
+    } else {
+      fmt = "bestvideo[ext=mp4]+bestaudio/best/best";
+    }
+
+    const args = [
+      "--no-playlist",
+      "-f", fmt,
+      "--merge-output-format", opts.quality === "audio" ? "mp3" : "mp4",
+      "--ffmpeg-location", ffmpegStatic,
+      "--concurrent-fragments", "10",
+      "--newline",
+      "--no-warnings",
+      "--socket-timeout", "30",
+      "-o", outTpl,
+    ];
+
+    if (opts.cookies) args.push("--cookies", opts.cookies);
+
+    args.push(url);
+
+    let finalFile = "";
+    let title     = id;
+    const proc    = spawn(YTDLP, args);
+
+    proc.stdout.on("data", (d) => {
+      const lines = d.toString().split("\n");
+      for (const line of lines) {
+        const pct   = line.match(/(\d+\.?\d*)%/);
+        const eta   = line.match(/ETA\s+([\d:]+)/)?.[1]   || "";
+        const speed = line.match(/at\s+([\d.]+\w+\/s)/)?.[1] || "";
+
+        if (pct && onProgress) onProgress(parseFloat(pct[1]), eta, speed);
+
+        const dest   = line.match(/\[download\] Destination: (.+)/);
+        if (dest) finalFile = dest[1].trim();
+
+        const merger = line.match(/\[Merger\] Merging formats into "(.+)"/);
+        if (merger) finalFile = merger[1].trim();
+
+        const titleMatch = line.match(/\[info\].+: (.+)/);
+        if (titleMatch) title = titleMatch[1].trim();
+      }
+    });
+
+    proc.stderr.on("data", (d) => logger.warn(`[yt-dlp] ${d.toString().trim()}`));
+
+    proc.on("close", async (code) => {
+      if (code !== 0)
+        return reject(
+          new AppError(
+            "Download failed. yt-dlp may not be installed or the URL is unsupported.",
+            503
+          )
+        );
+      if (!finalFile)
+        return reject(new AppError("Output file not found after download", 500));
+
+      try {
+        const { size } = await import("fs").then((m) => m.promises.stat(finalFile));
+        resolve({ filePath: finalFile, title, fileSize: size });
+      } catch {
+        resolve({ filePath: finalFile, title, fileSize: 0 });
+      }
+    });
+
+    // timeout 10 دقائق للفيديوهات الطويلة
+    setTimeout(() => {
+      proc.kill();
+      reject(new Error("Download timed out (10 min)"));
+    }, 10 * 60_000);
+  });

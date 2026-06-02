@@ -1,0 +1,8 @@
+node_modules/
+.env
+temp/downloads/*
+!temp/downloads/.gitkeep
+logs/*.log
+logs/*.gz
+dist/
+bun.lockb

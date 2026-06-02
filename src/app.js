@@ -1,0 +1,80 @@
+import express           from "express";
+import cors              from "cors";
+import helmet            from "helmet";
+import morgan            from "morgan";
+import cookieParser      from "cookie-parser";
+import hpp               from "hpp";
+import "dotenv/config";
+
+import { connectDB }     from "./config/db.js";
+import { errorHandler }  from "./middlewares/errorHandler.js";
+import { notFound }      from "./middlewares/notFound.js";
+import { globalLimiter } from "./middlewares/security/rateLimiter.js";
+import { logger }        from "./utils/logger.js";
+
+import authRoutes     from "./routes/auth.routes.js";
+import downloadRoutes from "./routes/download.routes.js";
+import userRoutes     from "./routes/user.routes.js";
+
+import { exec } from "child_process";
+connectDB();
+
+exec(`${process.env.YTDLP_PATH || "yt-dlp"} --version`, (err, stdout) => {
+  if (err) {
+    logger.warn("[startup] yt-dlp not found. Download endpoints will return 503.");
+  } else {
+    logger.info(`[startup] yt-dlp version: ${stdout.trim()}`);
+  }
+});
+
+const app = express();
+
+// ── Security headers ────────────────────────────────────────
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
+
+// ── CORS ────────────────────────────────────────────────────
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000").split(",");
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+    cb(new Error("Not allowed by CORS"));
+  },
+  credentials: true,
+}));
+
+// ── Body & Cookie parsing ────────────────────────────────────
+app.use(express.json({ limit: "10kb" }));       // منع JSON كبير الحجم
+app.use(express.urlencoded({ extended: true, limit: "10kb" }));
+app.use(cookieParser());
+
+// ── Sanitize & protect ──────────────────────────────────────
+app.use(hpp());              // منع HTTP Parameter Pollution
+
+// ── Logging ─────────────────────────────────────────────────
+app.use(morgan("combined", {
+  stream: { write: (msg) => logger.http(msg.trim()) },
+  skip: () => process.env.NODE_ENV === "test",
+}));
+
+// ── Global rate limiter ─────────────────────────────────────
+app.use(globalLimiter);
+
+// ── Trust proxy (لو خلف Nginx/Reverse proxy) ───────────────
+app.set("trust proxy", 1);
+
+// ── Routes ──────────────────────────────────────────────────
+app.get("/health", (_req, res) =>
+  res.json({ status: "ok", env: process.env.NODE_ENV, ts: new Date().toISOString() })
+);
+
+app.use("/api/v1/auth",     authRoutes);
+app.use("/api/v1/download", downloadRoutes);
+app.use("/api/v1/users",    userRoutes);
+
+// ── Error handling ──────────────────────────────────────────
+app.use(notFound);
+app.use(errorHandler);
+
+export default app;
