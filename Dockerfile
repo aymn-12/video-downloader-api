@@ -17,7 +17,7 @@ WORKDIR /app
 
 # Copy package files and install production dependencies
 COPY package.json bun.lock ./
-RUN bun install --production
+RUN bun install --production --no-frozen-lockfile
 
 # Copy the rest of the application code
 COPY . .

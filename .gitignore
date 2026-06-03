@@ -7,3 +7,4 @@ logs/*.gz
 dist/
 bun.lockb
 yt-dlp.exe
+.env.production
