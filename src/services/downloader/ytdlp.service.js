@@ -34,6 +34,10 @@ export const getVideoInfo = (url) =>
 
     proc.stdout.on("data", (d) => (output += d.toString()));
     proc.stderr.on("data", (d) => (errOut += d.toString()));
+    proc.on("error", (err) => {
+      logger.error(`[yt-dlp info] spawn error: ${err.message}`);
+      reject(new AppError(`Failed to start video extractor: ${err.message}`, 500));
+    });
     proc.on("close", (code) => {
       if (code !== 0) {
         logger.error(`[yt-dlp info] exit ${code}: ${errOut}`);
@@ -141,6 +145,11 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     let title     = id;
     let dlErrOut  = "";
     const proc    = spawn(YTDLP, args);
+
+    proc.on("error", (err) => {
+      logger.error(`[yt-dlp download] spawn error: ${err.message}`);
+      reject(new AppError(`Failed to start download process: ${err.message}`, 500));
+    });
 
     proc.stdout.on("data", (d) => {
       const lines = d.toString().split("\n");
