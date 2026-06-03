@@ -4,8 +4,10 @@ import helmet            from "helmet";
 import morgan            from "morgan";
 import cookieParser      from "cookie-parser";
 import hpp               from "hpp";
-import "dotenv/config";
+import { env }           from "./config/env.js"; // This validates ENV automatically
 
+import mongoose          from "mongoose";
+import { redis }         from "./config/redis.js";
 import { connectDB }     from "./config/db.js";
 import { errorHandler }  from "./middlewares/errorHandler.js";
 import { notFound }      from "./middlewares/notFound.js";
@@ -64,10 +66,23 @@ app.use(globalLimiter);
 // ── Trust proxy (لو خلف Nginx/Reverse proxy) ───────────────
 app.set("trust proxy", 1);
 
+import { setupSwagger }  from "./config/swagger.js";
+
 // ── Routes ──────────────────────────────────────────────────
-app.get("/health", (_req, res) =>
-  res.json({ status: "ok", env: process.env.NODE_ENV, ts: new Date().toISOString() })
-);
+setupSwagger(app);
+
+app.get("/health", async (_req, res) => {
+  const dbStatus = mongoose.connection.readyState === 1 ? "connected" : "disconnected";
+  const redisStatus = (redis.status === "ready" || redis.status === "connect") ? "connected" : "disconnected";
+  const isHealthy = dbStatus === "connected" && redisStatus === "connected";
+  
+  res.status(isHealthy ? 200 : 503).json({
+    status: isHealthy ? "ok" : "error",
+    env: process.env.NODE_ENV,
+    ts: new Date().toISOString(),
+    services: { database: dbStatus, redis: redisStatus }
+  });
+});
 
 app.use("/api/v1/auth",     authRoutes);
 app.use("/api/v1/download", downloadRoutes);

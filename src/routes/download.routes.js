@@ -9,6 +9,28 @@ import { csrfMiddleware }                from "../middlewares/csrf.middleware.js
 
 const router = Router();
 
+/**
+ * @swagger
+ * /download/info:
+ *   post:
+ *     summary: Get video information and available formats
+ *     tags: [Download]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               url:
+ *                 type: string
+ *                 description: The URL of the video (YouTube, TikTok, etc.)
+ *     responses:
+ *       200:
+ *         description: Video info retrieved successfully
+ *       400:
+ *         description: Invalid URL
+ */
 // معلومات الفيديو — لا يحتاج auth (للمعاينة)
 router.post("/info",
   speedLimiter, blockSSRF, infoRules, validate,

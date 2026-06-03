@@ -1,5 +1,6 @@
 import { spawn }      from "child_process";
 import path           from "path";
+import fs             from "fs";
 import { v4 as uuid } from "uuid";
 import { logger }     from "../../utils/logger.js";
 import { AppError }   from "../../utils/AppError.js";
@@ -10,19 +11,26 @@ import ffmpegStatic   from "ffmpeg-static";
 const YTDLP  = process.env.YTDLP_PATH ? path.resolve(process.env.YTDLP_PATH) : "yt-dlp";
 const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : path.resolve("./temp/downloads");
 
+// Global cookies file for authentication (e.g., Instagram Stories)
+const COOKIES_PATH = path.resolve("./cookies.txt");
+const hasCookies = fs.existsSync(COOKIES_PATH);
+
 /** استخرج معلومات الفيديو بدون تنزيل */
 export const getVideoInfo = (url) =>
   new Promise((resolve, reject) => {
     let output = "";
     let errOut = "";
 
-    const proc = spawn(YTDLP, [
+    const args = [
       "--dump-json",
       "--no-playlist",
       "--no-warnings",
-      "--socket-timeout", "15",
-      url,
-    ]);
+      "--socket-timeout", "15"
+    ];
+    if (hasCookies) args.push("--cookies", COOKIES_PATH);
+    args.push(url);
+
+    const proc = spawn(YTDLP, args);
 
     proc.stdout.on("data", (d) => (output += d.toString()));
     proc.stderr.on("data", (d) => (errOut += d.toString()));
@@ -52,8 +60,8 @@ export const getVideoInfo = (url) =>
               userError = "Sorry, this link contains only images, and we only support video downloads.";
             } else if (rawError.includes("This content isn't available to everyone") || rawError.includes("login") || rawError.includes("logged-in")) {
               userError = "This content is restricted (e.g., private or age-restricted) and cannot be accessed.";
-            } else if (rawError.includes("timed out") || rawError.includes("HTTPSConnectionPool") || rawError.includes("Name or service not known")) {
-              userError = "Connection to the platform timed out or failed. The site might be temporarily unreachable. Please try again.";
+            } else if (rawError.includes("timed out") || rawError.includes("HTTPSConnection") || rawError.includes("getaddrinfo failed") || rawError.includes("Name or service not known") || rawError.includes("Network is unreachable")) {
+              userError = "The server cannot connect to the internet right now. Please check the connection or try again later.";
             } else {
               // Strip prefixes like [twitter] or [youtube]
               userError = rawError.replace(/^\[.*?\]\s*(?:\d+:\s*)?/, "");
@@ -121,12 +129,17 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       "-o", outTpl,
     ];
 
-    if (opts.cookies) args.push("--cookies", opts.cookies);
+    if (opts.cookies) {
+      args.push("--cookies", opts.cookies);
+    } else if (hasCookies) {
+      args.push("--cookies", COOKIES_PATH);
+    }
 
     args.push(url);
 
     let finalFile = "";
     let title     = id;
+    let dlErrOut  = "";
     const proc    = spawn(YTDLP, args);
 
     proc.stdout.on("data", (d) => {
@@ -149,16 +162,23 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       }
     });
 
-    proc.stderr.on("data", (d) => logger.warn(`[yt-dlp] ${d.toString().trim()}`));
+    proc.stderr.on("data", (d) => {
+      const str = d.toString();
+      dlErrOut += str;
+      logger.warn(`[yt-dlp] ${str.trim()}`);
+    });
 
     proc.on("close", async (code) => {
-      if (code !== 0)
-        return reject(
-          new AppError(
-            "Download failed. yt-dlp may not be installed or the URL is unsupported.",
-            503
-          )
-        );
+      if (code !== 0) {
+        let errMsg = "Download failed. The video might be private, age-restricted, or unsupported.";
+        if (dlErrOut) {
+          const match = dlErrOut.match(/ERROR:\s*(.+)/i);
+          if (match && match[1]) {
+             errMsg = match[1].trim();
+          }
+        }
+        return reject(new AppError(errMsg, 503));
+      }
       if (!finalFile)
         return reject(new AppError("Output file not found after download", 500));
 
@@ -170,9 +190,9 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       }
     });
 
-    // timeout 10 دقائق للفيديوهات الطويلة
+    // timeout 60 دقائق للفيديوهات الطويلة
     setTimeout(() => {
       proc.kill();
-      reject(new Error("Download timed out (10 min)"));
-    }, 10 * 60_000);
+      reject(new Error("Download timed out (60 min)"));
+    }, 60 * 60_000);
   });

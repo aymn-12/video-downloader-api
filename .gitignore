@@ -6,3 +6,4 @@ logs/*.log
 logs/*.gz
 dist/
 bun.lockb
+yt-dlp.exe

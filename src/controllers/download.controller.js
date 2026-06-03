@@ -167,7 +167,7 @@ import axios from "axios";
 
 // GET /api/v1/download/proxy?url=...&ext=mp4&title=... OR ?data=base64
 export const proxyDownload = asyncHandler(async (req, res, next) => {
-  let url, ext, title;
+  let url, ext, title, requiresMerge;
 
   if (req.query.data) {
     try {
@@ -175,6 +175,7 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
       url = decoded.url;
       ext = decoded.ext || "mp4";
       title = decoded.title || "video";
+      requiresMerge = decoded.requiresMerge === true;
     } catch (e) {
       return next(new AppError("Invalid data payload", 400));
     }
@@ -182,10 +183,17 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
     url = req.query.url;
     ext = req.query.ext || "mp4";
     title = req.query.title || "video";
+    requiresMerge = req.query.requiresMerge === "true";
   }
 
   if (!url) return next(new AppError("Direct URL is required", 400));
 
+  // ── If the format does NOT require merging, redirect the browser directly ──
+  if (!requiresMerge) {
+    return res.json({ redirect: true, url });
+  }
+
+  // ── requiresMerge === true: pipe the stream through the server ──
   try {
     const headers = {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -203,8 +211,8 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
     });
 
     const safeTitle = encodeURIComponent(title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
-    
-    res.status(response.status); // Forward 200 or 206
+
+    res.status(response.status);
     res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.${ext}"`);
     res.setHeader("Accept-Ranges", "bytes");
 
