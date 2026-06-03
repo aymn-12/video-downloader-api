@@ -16,8 +16,8 @@ RUN curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o 
 WORKDIR /app
 
 # Copy package files and install production dependencies
-COPY package.json bun.lock ./
-RUN bun install --production --no-frozen-lockfile
+COPY package.json ./
+RUN bun install --production
 
 # Copy the rest of the application code
 COPY . .
