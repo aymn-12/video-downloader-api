@@ -60,29 +60,33 @@ export const fetchInfo = asyncHandler(async (req, res) => {
       })),
   };
 
-  // Inject synthetic high-quality combined formats for YouTube if they exist as video-only streams
-  if (data.platform === "youtube") {
-    const rawFormats = info.formats || [];
-    const bestAudio = rawFormats.find(f => f.acodec !== "none" && f.vcodec === "none");
+  // Inject synthetic high-quality combined formats if video-only streams exist
+  const rawFormats = info.formats || [];
+  // Find the absolute best audio track available
+  const bestAudio = rawFormats.filter(f => f.acodec !== "none").sort((a, b) => (b.abr || 0) - (a.abr || 0))[0];
+  
+  if (bestAudio) {
+    const videoOnlyStreams = rawFormats.filter(f => f.vcodec !== "none" && f.acodec === "none");
+    const seenRes = new Set();
     
-    if (bestAudio) {
-      const highQualities = [480, 720, 1080, 1440, 2160];
-      highQualities.forEach(h => {
-        const videoStream = rawFormats.find(f => f.height === h && f.vcodec !== "none");
-        if (videoStream) {
-          data.formats.push({
-            formatId: `${videoStream.format_id}+${bestAudio.format_id}`,
-            ext: "mp4",
-            quality: `${h}p`,
-            filesize: (videoStream.filesize || videoStream.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0),
-            hasVideo: true,
-            hasAudio: true,
-            url: "", // No direct URL, requires merging
-            requiresMerge: true
-          });
-        }
-      });
-    }
+    // Sort from highest to lowest resolution
+    videoOnlyStreams.sort((a, b) => (b.height || 0) - (a.height || 0)).forEach(videoStream => {
+      const res = videoStream.height ? `${videoStream.height}p` : videoStream.format_note;
+      // Only merge for 360p and above to avoid clutter
+      if (res && !seenRes.has(res) && (videoStream.height >= 360 || !videoStream.height)) {
+        seenRes.add(res);
+        data.formats.push({
+          formatId: `${videoStream.format_id}+${bestAudio.format_id}`,
+          ext: "mp4",
+          quality: res,
+          filesize: (videoStream.filesize || videoStream.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0),
+          hasVideo: true,
+          hasAudio: true,
+          url: "", // Requires merging via process-async
+          requiresMerge: true
+        });
+      }
+    });
   }
 
   // ── 3. Store in Redis (fire-and-forget, don't block) ─────
