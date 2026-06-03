@@ -13,6 +13,8 @@ import { errorHandler }  from "./middlewares/errorHandler.js";
 import { notFound }      from "./middlewares/notFound.js";
 import { globalLimiter } from "./middlewares/security/rateLimiter.js";
 import { logger }        from "./utils/logger.js";
+import mongoSanitize     from "express-mongo-sanitize";
+import { xssClean }      from "./middlewares/security/xssClean.js";
 
 import authRoutes     from "./routes/auth.routes.js";
 import downloadRoutes from "./routes/download.routes.js";
@@ -52,6 +54,8 @@ app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 app.use(cookieParser());
 
 // ── Sanitize & protect ──────────────────────────────────────
+app.use(mongoSanitize());    // منع NoSQL Injection
+app.use(xssClean);           // منع XSS
 app.use(hpp());              // منع HTTP Parameter Pollution
 
 // ── Logging ─────────────────────────────────────────────────
