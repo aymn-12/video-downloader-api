@@ -15,8 +15,9 @@ const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : pat
 const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
 
-// YouTube extractor args — use TV + Android clients to bypass bot protection on cloud IPs
-const YT_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=tv,android_vr,web_safari"];
+// YouTube extractor args — use web_embedded to bypass bot detection without triggering DRM
+// tv client causes DRM on all formats (see github.com/yt-dlp/yt-dlp/issues/12563)
+const YT_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=web_embedded,web,default"];
 
 /** استخرج معلومات الفيديو بدون تنزيل */
 export const getVideoInfo = (url) =>
