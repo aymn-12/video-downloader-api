@@ -1,6 +1,7 @@
 import path from "path";
 import fs   from "fs";
 import { getVideoInfo } from "../services/downloader/ytdlp.service.js";
+import { getYouTubeInfoViaInvidious, getYouTubeDownloadUrl, extractYouTubeId } from "../services/downloader/invidious.service.js";
 import { getCachedInfo, setCachedInfo } from "../services/cache/info.cache.js";
 import { Download }       from "../models/Download.model.js";
 import { User }           from "../models/User.model.js";
@@ -9,6 +10,9 @@ import { AppError }       from "../utils/AppError.js";
 import { asyncHandler }   from "../utils/asyncHandler.js";
 import { logger }         from "../utils/logger.js";
 
+const isYouTubeUrl = (url) => /youtu\.?be/.test(url);
+
+
 // POST /api/v1/download/info
 export const fetchInfo = asyncHandler(async (req, res) => {
   const { url } = req.body;
@@ -16,15 +20,22 @@ export const fetchInfo = asyncHandler(async (req, res) => {
   // ── 1. Try Redis cache ────────────────────────────────────
   const cached = await getCachedInfo(url);
   if (cached) {
-    return res.json({
-      status:  "success",
-      cached:  true,
-      data:    cached,
-    });
+    return res.json({ status: "success", cached: true, data: cached });
   }
 
-  // ── 2. Cache miss → call yt-dlp ──────────────────────────
-  const info = await getVideoInfo(url);
+  // ── 2. YouTube → use Invidious (bypasses datacenter IP block) ────
+  let info;
+  if (isYouTubeUrl(url)) {
+    try {
+      logger.info(`[fetchInfo] YouTube URL detected — using Invidious`);
+      info = await getYouTubeInfoViaInvidious(url);
+    } catch (invErr) {
+      logger.warn(`[fetchInfo] Invidious failed (${invErr.message}), falling back to yt-dlp`);
+      info = await getVideoInfo(url);
+    }
+  } else {
+    info = await getVideoInfo(url);
+  }
 
   const data = {
     title:     info.title,
@@ -32,20 +43,17 @@ export const fetchInfo = asyncHandler(async (req, res) => {
     duration:  info.duration,
     platform:  detectPlatform(url),
     uploader:  info.uploader,
+    _via_invidious: info._via_invidious || false,
     formats:   (info.formats || [])
       .filter((f) => {
-        // Must have at least video or audio
         if (f.vcodec === "none" && f.acodec === "none") return false;
-        
-        // Exclude playlists/manifests (m3u8, mpd) because browsers can't download them directly
-        const isPlaylist = 
-          f.protocol?.includes("m3u8") || 
-          f.protocol?.includes("dash") || 
-          f.url?.includes(".m3u8") || 
+        const isPlaylist =
+          f.protocol?.includes("m3u8") ||
+          f.protocol?.includes("dash") ||
+          f.url?.includes(".m3u8") ||
           f.url?.includes(".mpd") ||
           f.url?.includes("manifest.googlevideo.com") ||
           f.url?.includes("hls_playlist");
-          
         return !isPlaylist;
       })
       .map((f) => ({
@@ -61,39 +69,31 @@ export const fetchInfo = asyncHandler(async (req, res) => {
   };
 
   // Inject synthetic high-quality combined formats if video-only streams exist
-  const rawFormats = info.formats || [];
-  // Find the absolute best audio track available
-  const bestAudio = rawFormats.filter(f => f.acodec !== "none").sort((a, b) => (b.abr || 0) - (a.abr || 0))[0];
-  
-  if (bestAudio) {
-    const videoOnlyStreams = rawFormats.filter(f => f.vcodec !== "none" && f.acodec === "none");
-    const seenRes = new Set();
-    
-    // Sort from highest to lowest resolution
-    videoOnlyStreams.sort((a, b) => (b.height || 0) - (a.height || 0)).forEach(videoStream => {
-      const res = videoStream.height ? `${videoStream.height}p` : videoStream.format_note;
-      // Only merge for 360p and above to avoid clutter
-      if (res && !seenRes.has(res) && (videoStream.height >= 360 || !videoStream.height)) {
-        seenRes.add(res);
-        data.formats.push({
-          formatId: `${videoStream.format_id}+${bestAudio.format_id}`,
-          ext: "mp4",
-          quality: res,
-          filesize: (videoStream.filesize || videoStream.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0),
-          hasVideo: true,
-          hasAudio: true,
-          url: "", // Requires merging via process-async
-          requiresMerge: true
-        });
-      }
-    });
+  if (!info._via_invidious) {
+    const rawFormats = info.formats || [];
+    const bestAudio = rawFormats.filter(f => f.acodec !== "none").sort((a, b) => (b.abr || 0) - (a.abr || 0))[0];
+    if (bestAudio) {
+      const videoOnlyStreams = rawFormats.filter(f => f.vcodec !== "none" && f.acodec === "none");
+      const seenRes = new Set();
+      videoOnlyStreams.sort((a, b) => (b.height || 0) - (a.height || 0)).forEach(videoStream => {
+        const res = videoStream.height ? `${videoStream.height}p` : videoStream.format_note;
+        if (res && !seenRes.has(res) && (videoStream.height >= 360 || !videoStream.height)) {
+          seenRes.add(res);
+          data.formats.push({
+            formatId: `${videoStream.format_id}+${bestAudio.format_id}`,
+            ext: "mp4", quality: res,
+            filesize: (videoStream.filesize || videoStream.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0),
+            hasVideo: true, hasAudio: true, url: "", requiresMerge: true
+          });
+        }
+      });
+    }
   }
 
-  // ── 3. Store in Redis (fire-and-forget, don't block) ─────
   setCachedInfo(url, data);
-
   res.json({ status: "success", cached: false, data });
 });
+
 
 // POST /api/v1/download/start  — logs to history, returns immediately
 export const startDownload = asyncHandler(async (req, res) => {

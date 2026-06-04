@@ -1,0 +1,178 @@
+/**
+ * Invidious-based YouTube extractor
+ * Solves the problem of YouTube blocking datacenter IPs (like Render)
+ * Invidious instances can access YouTube and return stream URLs via their open API
+ */
+
+import { logger } from "../../utils/logger.js";
+
+// Public Invidious instances — we try them in order until one works
+const INVIDIOUS_INSTANCES = [
+  "https://inv.tux.pizza",
+  "https://invidious.privacydev.net",
+  "https://y.com.sb",
+  "https://invidious.private.coffee",
+  "https://vid.puffyan.us",
+  "https://invidious.io",
+];
+
+/**
+ * Extract YouTube video ID from any YouTube URL format
+ */
+export const extractYouTubeId = (url) => {
+  const patterns = [
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
+    /youtube\.com\/v\/([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const pattern of patterns) {
+    const match = url.match(pattern);
+    if (match) return match[1];
+  }
+  return null;
+};
+
+/**
+ * Fetch from Invidious API with automatic instance fallback
+ */
+const fetchFromInvidious = async (videoId) => {
+  const errors = [];
+  for (const instance of INVIDIOUS_INSTANCES) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      const res = await fetch(`${instance}/api/v1/videos/${videoId}?fields=title,author,lengthSeconds,videoThumbnails,adaptiveFormats,formatStreams`, {
+        signal: controller.signal,
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
+      clearTimeout(timer);
+      if (!res.ok) { errors.push(`${instance}: HTTP ${res.status}`); continue; }
+      const data = await res.json();
+      if (data.error) { errors.push(`${instance}: ${data.error}`); continue; }
+      logger.info(`[invidious] Successfully fetched from ${instance}`);
+      return { data, instance };
+    } catch (err) {
+      errors.push(`${instance}: ${err.message}`);
+    }
+  }
+  throw new Error(`All Invidious instances failed:\n${errors.join("\n")}`);
+};
+
+/**
+ * Get YouTube video info via Invidious — replacement for yt-dlp getVideoInfo for YouTube
+ */
+export const getYouTubeInfoViaInvidious = async (url) => {
+  const videoId = extractYouTubeId(url);
+  if (!videoId) throw new Error("Could not extract YouTube video ID from URL");
+
+  const { data } = await fetchFromInvidious(videoId);
+
+  // Build thumbnail URL
+  const thumbnail = data.videoThumbnails?.find(t => t.quality === "maxresdefault")?.url
+    || data.videoThumbnails?.find(t => t.quality === "hqdefault")?.url
+    || data.videoThumbnails?.[0]?.url || "";
+
+  // Build formats from adaptiveFormats + formatStreams
+  const formats = [];
+
+  // formatStreams = pre-merged video+audio (lower quality)
+  for (const f of (data.formatStreams || [])) {
+    formats.push({
+      format_id: f.itag?.toString() || "combined",
+      ext: f.container || "mp4",
+      height: f.resolution ? parseInt(f.resolution) : null,
+      width: null,
+      vcodec: f.encoding || "avc1",
+      acodec: "mp4a.40.2",
+      url: f.url,
+      filesize: null,
+      filesize_approx: null,
+      format_note: f.qualityLabel || f.resolution || "",
+      protocol: "https",
+      abr: null,
+    });
+  }
+
+  // adaptiveFormats = separate video-only or audio-only streams
+  for (const f of (data.adaptiveFormats || [])) {
+    const isVideo = f.type?.includes("video");
+    const isAudio = f.type?.includes("audio");
+    formats.push({
+      format_id: f.itag?.toString() || "adaptive",
+      ext: f.container || (isAudio ? "webm" : "mp4"),
+      height: f.resolution ? parseInt(f.resolution) : null,
+      width: null,
+      vcodec: isVideo ? (f.encoding || "vp9") : "none",
+      acodec: isAudio ? (f.encoding || "opus") : "none",
+      url: f.url,
+      filesize: f.contentLength ? parseInt(f.contentLength) : null,
+      filesize_approx: null,
+      format_note: f.qualityLabel || f.resolution || (isAudio ? "audio" : ""),
+      protocol: "https",
+      abr: isAudio ? (f.bitrate ? Math.round(f.bitrate / 1000) : null) : null,
+    });
+  }
+
+  return {
+    id: videoId,
+    title: data.title || videoId,
+    thumbnail,
+    duration: data.lengthSeconds || 0,
+    uploader: data.author || "Unknown",
+    formats,
+    _via_invidious: true,
+  };
+};
+
+/**
+ * Download a YouTube video via a direct stream URL from Invidious
+ * Returns a proxied stream response
+ */
+export const getYouTubeDownloadUrl = async (url, opts = {}) => {
+  const videoId = extractYouTubeId(url);
+  if (!videoId) throw new Error("Could not extract YouTube video ID");
+
+  const { data, instance } = await fetchFromInvidious(videoId);
+  const allFormats = [...(data.formatStreams || []), ...(data.adaptiveFormats || [])];
+
+  let selected = null;
+
+  if (opts.quality === "audio") {
+    // Best audio-only
+    selected = allFormats
+      .filter(f => f.type?.includes("audio"))
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+  } else if (opts.quality) {
+    const heightMatch = opts.quality.match(/(\d+)/);
+    const maxHeight = heightMatch ? parseInt(heightMatch[1]) : 1080;
+    // Try formatStreams (pre-merged) first at desired height
+    selected = (data.formatStreams || [])
+      .filter(f => {
+        const h = f.resolution ? parseInt(f.resolution) : 0;
+        return h <= maxHeight && h > 0;
+      })
+      .sort((a, b) => parseInt(b.resolution || 0) - parseInt(a.resolution || 0))[0];
+    // Fallback to best combined
+    if (!selected) selected = (data.formatStreams || []).sort((a, b) => parseInt(b.resolution || 0) - parseInt(a.resolution || 0))[0];
+  } else {
+    // Best available combined
+    selected = (data.formatStreams || []).sort((a, b) => parseInt(b.resolution || 0) - parseInt(a.resolution || 0))[0]
+      || allFormats[0];
+  }
+
+  if (!selected || !selected.url) throw new Error("No suitable format found via Invidious");
+
+  // Invidious proxies the stream URL through itself, so we return the proxied URL
+  // which doesn't require datacenter IP access to YouTube CDN
+  const streamUrl = selected.url.startsWith("http") ? selected.url : `${instance}${selected.url}`;
+
+  return {
+    streamUrl,
+    ext: selected.container || "mp4",
+    quality: selected.qualityLabel || selected.resolution || opts.quality || "best",
+    title: data.title || videoId,
+    filesize: selected.contentLength ? parseInt(selected.contentLength) : null,
+  };
+};
