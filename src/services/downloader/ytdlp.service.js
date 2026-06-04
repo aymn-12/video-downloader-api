@@ -110,18 +110,18 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
 
     let fmt = "bestvideo*+bestaudio/best";
     
-    if (opts.quality) {
-      if (opts.quality === "audio") {
-        fmt = "bestaudio/best";
-      } else {
-        const heightMatch = opts.quality.match(/(\d+)p?/);
-        if (heightMatch && heightMatch[1]) {
-          fmt = `bestvideo[height<=${heightMatch[1]}]+bestaudio/bestvideo*+bestaudio/best`;
-        }
+    if (opts.quality === "audio") {
+      fmt = "bestaudio/best";
+    } else if (opts.quality) {
+      const heightMatch = opts.quality.match(/(\d+)p?/);
+      if (heightMatch && heightMatch[1]) {
+        // Proper fallback chain: try specific height, then any best video+audio, then best combined
+        fmt = `bestvideo[height<=${heightMatch[1]}]+bestaudio/bestvideo*+bestaudio/best`;
       }
-    } else if (opts.formatId) {
-      fmt = opts.formatId.includes("/best") ? opts.formatId : `${opts.formatId}/bestvideo*+bestaudio/best`;
     }
+    // Note: formatId is intentionally NOT used here anymore.
+    // YouTube format IDs expire quickly — using quality-based selection is more reliable.
+
 
     const args = [
       "--no-playlist",
