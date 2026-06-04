@@ -54,6 +54,8 @@ export const getVideoInfo = (url) =>
               userError = "Sorry, we couldn't find a video at this link. The content might be private, deleted, or requires login.";
             } else if (rawError.includes("Sign in to confirm your age") || rawError.includes("age restricted")) {
               userError = "Sorry, this video is age-restricted and cannot be accessed as a guest.";
+            } else if (rawError.includes("Sign in to confirm you're not a bot") || rawError.includes("bot protection")) {
+              userError = "YouTube has blocked this download request due to bot protection. Server cookies are required to download from YouTube.";
             } else if (rawError.includes("Private video")) {
               userError = "This video is private and cannot be downloaded.";
             } else if (rawError.includes("Video unavailable") || rawError.includes("has been removed")) {
@@ -68,7 +70,7 @@ export const getVideoInfo = (url) =>
               userError = "The server cannot connect to the internet right now. Please check the connection or try again later.";
             } else {
               // Strip prefixes like [twitter] or [youtube]
-              userError = rawError.replace(/^\[.*?\]\s*(?:\d+:\s*)?/, "");
+              userError = rawError.replace(/^\[.*?\]\s*(?:\d+:\s*)?/, "").split(". Use --cookies")[0];
             }
           }
         }
@@ -183,7 +185,10 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
         if (dlErrOut) {
           const match = dlErrOut.match(/ERROR:\s*(.+)/i);
           if (match && match[1]) {
-             errMsg = match[1].trim();
+             errMsg = match[1].trim().split(". Use --cookies")[0];
+             if (errMsg.includes("Sign in to confirm you're not a bot")) {
+               errMsg = "YouTube has blocked this download request due to bot protection. Server cookies are required.";
+             }
           }
         }
         return reject(new AppError(errMsg, 503));
