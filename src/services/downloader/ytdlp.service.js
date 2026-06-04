@@ -13,7 +13,7 @@ const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : pat
 
 // Global cookies file for authentication (e.g., Instagram Stories)
 const COOKIES_PATH = path.resolve("./cookies.txt");
-const hasCookies = fs.existsSync(COOKIES_PATH);
+const hasCookies = () => fs.existsSync(COOKIES_PATH);
 
 /** استخرج معلومات الفيديو بدون تنزيل */
 export const getVideoInfo = (url) =>
@@ -27,7 +27,7 @@ export const getVideoInfo = (url) =>
       "--no-warnings",
       "--socket-timeout", "15"
     ];
-    if (hasCookies) args.push("--cookies", COOKIES_PATH);
+    if (hasCookies()) args.push("--cookies", COOKIES_PATH);
     args.push(url);
 
     const proc = spawn(YTDLP, args);
@@ -54,7 +54,7 @@ export const getVideoInfo = (url) =>
               userError = "Sorry, we couldn't find a video at this link. The content might be private, deleted, or requires login.";
             } else if (rawError.includes("Sign in to confirm your age") || rawError.includes("age restricted")) {
               userError = "Sorry, this video is age-restricted and cannot be accessed as a guest.";
-            } else if (rawError.includes("Sign in to confirm you're not a bot") || rawError.includes("bot protection")) {
+            } else if (rawError.includes("Sign in to confirm you're not a bot") || rawError.includes("Sign in to confirm you’re not a bot") || rawError.includes("bot protection")) {
               userError = "YouTube has blocked this download request due to bot protection. Server cookies are required to download from YouTube.";
             } else if (rawError.includes("Private video")) {
               userError = "This video is private and cannot be downloaded.";
@@ -137,7 +137,7 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
 
     if (opts.cookies) {
       args.push("--cookies", opts.cookies);
-    } else if (hasCookies) {
+    } else if (hasCookies()) {
       args.push("--cookies", COOKIES_PATH);
     }
 
@@ -186,7 +186,7 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
           const match = dlErrOut.match(/ERROR:\s*(.+)/i);
           if (match && match[1]) {
              errMsg = match[1].trim().split(". Use --cookies")[0];
-             if (errMsg.includes("Sign in to confirm you're not a bot")) {
+             if (errMsg.includes("Sign in to confirm you're not a bot") || errMsg.includes("Sign in to confirm you’re not a bot")) {
                errMsg = "YouTube has blocked this download request due to bot protection. Server cookies are required.";
              }
           }
