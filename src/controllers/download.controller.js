@@ -266,8 +266,8 @@ export const processDownload = asyncHandler(async (req, res, next) => {
 
 // POST /api/v1/download/process-async
 export const processAsyncDownload = asyncHandler(async (req, res, next) => {
-  const { url, formatId, title = "video" } = req.body;
-  if (!url || !formatId) return next(new AppError("URL and formatId are required", 400));
+  const { url, formatId, quality, title = "video" } = req.body;
+  if (!url || (!formatId && !quality)) return next(new AppError("URL and formatId/quality are required", 400));
 
   const taskId = crypto.randomUUID();
   global.downloadTasks.set(taskId, {
@@ -281,7 +281,7 @@ export const processAsyncDownload = asyncHandler(async (req, res, next) => {
   res.status(202).json({ status: "success", taskId });
 
   // Process asynchronously
-  downloadVideo(url, { formatId }, (pct, eta, speed) => {
+  downloadVideo(url, { formatId, quality }, (pct, eta, speed) => {
     const task = global.downloadTasks.get(taskId);
     if (task) {
       task.status = "downloading";

@@ -109,16 +109,20 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     const outTpl = path.join(TMPDIR, `${id}.%(ext)s`);
 
     let fmt;
-    if (opts.formatId) {
+    if (opts.quality) {
+      if (opts.quality === "audio") {
+        fmt = "bestaudio/best";
+      } else {
+        // Parse resolution like "1080p" -> 1080
+        const heightMatch = opts.quality.match(/(\d+)p?/);
+        if (heightMatch && heightMatch[1]) {
+          fmt = `bestvideo[height<=${heightMatch[1]}]+bestaudio/best`;
+        } else {
+          fmt = "bestvideo+bestaudio/best";
+        }
+      }
+    } else if (opts.formatId) {
       fmt = opts.formatId;
-    } else if (opts.quality === "audio") {
-      fmt = "bestaudio/best";
-    } else if (opts.quality === "1080p") {
-      fmt = "bestvideo[height<=1080]+bestaudio/best";
-    } else if (opts.quality === "720p") {
-      fmt = "bestvideo[height<=720]+bestaudio/best";
-    } else if (opts.quality === "480p") {
-      fmt = "bestvideo[height<=480]+bestaudio/best";
     } else {
       fmt = "bestvideo+bestaudio/best";
     }
