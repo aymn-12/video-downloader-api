@@ -39,6 +39,7 @@ app.use(helmet({
 
 // ── CORS ────────────────────────────────────────────────────
 const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000").split(",");
+allowedOrigins.push("https://snaptio.vercel.app"); // Explicitly allow new domain
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
