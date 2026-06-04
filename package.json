@@ -44,8 +44,7 @@
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "ws": "^8.21.0",
-    "xss": "^1.0.15",
-    "youtube-po-token-generator": "^0.6.0"
+    "xss": "^1.0.15"
   },
   "scripts": {
     "dev": "bun --watch src/server.js",

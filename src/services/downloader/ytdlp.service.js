@@ -15,25 +15,51 @@ const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : pat
 const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
 
-import { getPoTokens } from '../poToken.service.js';
+import { hasOAuthToken, OAUTH_TOKEN_PATH } from '../../utils/setupOAuth.js';
 
-// YouTube extractor args function (dynamic with PO Token)
-const buildYtExtractorArgs = async () => {
-  const tokens = await getPoTokens();
+const fetchRemotePoToken = async () => {
+  const url = process.env.POT_SERVICE_URL;
+  if (!url) return null;
+  try {
+    const res = await fetch(url + '/token', {
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!res.ok) return null;
+    return await res.json(); // { visitorData, poToken }
+  } catch {
+    return null;
+  }
+};
 
-  if (tokens?.visitorData && tokens?.poToken) {
-    return [
-      "--extractor-args",
-      `youtube:player_client=web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`,
-    ];
+const buildYtArgs = async () => {
+  const args = [
+    "--extractor-args",
+    "youtube:player_client=web,web_embedded",
+    "--no-warnings",
+    "--socket-timeout", "15",
+  ];
+
+  if (hasOAuthToken()) {
+    // OAuth2: tells yt-dlp to use the saved token — zero runtime overhead
+    args.push("--username", "oauth2", "--password", "");
   }
 
-  // Fallback if token generation failed: try android_vr client
-  logger.warn('[yt-dlp] No PO token available, falling back to android_vr client');
-  return [
-    "--extractor-args",
-    "youtube:player_client=android_vr,mweb,web_embedded",
-  ];
+  const tokens = await fetchRemotePoToken();
+  if (tokens?.poToken && tokens?.visitorData) {
+    args.push(
+      "--extractor-args",
+      `youtube:player_client=web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`
+    );
+  } else if (!hasOAuthToken()) {
+    // Fallback if no OAuth and no remote token
+    logger.warn('[yt-dlp] No OAuth token or remote PO token available, falling back to android_vr client');
+    args.push(
+      "--extractor-args",
+      "youtube:player_client=android_vr,mweb,web_embedded"
+    );
+  }
+
+  return args;
 };
 
 export const tryExtractionWorker = async (url, quality) => {
@@ -70,10 +96,7 @@ export const getVideoInfo = (url) =>
       "--socket-timeout", "15"
     ];
     if (isYouTube) {
-      args.push(...(await buildYtExtractorArgs()));
-      if (fs.existsSync(path.join(process.cwd(), "youtube_oauth2_token.json"))) {
-        args.push("--username", "oauth2", "--password", "");
-      }
+      args.push(...(await buildYtArgs()));
       if (process.env.RESIDENTIAL_PROXY) {
         args.push("--proxy", process.env.RESIDENTIAL_PROXY);
       }
@@ -188,10 +211,7 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     ];
 
     if (isYouTube) {
-      args.push(...(await buildYtExtractorArgs()));
-      if (fs.existsSync(path.join(process.cwd(), "youtube_oauth2_token.json"))) {
-        args.push("--username", "oauth2", "--password", "");
-      }
+      args.push(...(await buildYtArgs()));
       if (process.env.RESIDENTIAL_PROXY) {
         args.push("--proxy", process.env.RESIDENTIAL_PROXY);
       }

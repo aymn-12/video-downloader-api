@@ -5,7 +5,8 @@ import { execSync }  from "child_process";
 import app           from "./app.js";
 import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
-import { getPoTokens } from "./services/poToken.service.js";
+import { setupOAuthToken } from './utils/setupOAuth.js';
+setupOAuthToken();
 
 import { exec }  from "child_process";
 
@@ -40,26 +41,13 @@ if (process.env.YOUTUBE_COOKIES) {
   }
 }
 
-if (process.env.YOUTUBE_OAUTH2_TOKEN) {
-  try {
-    fs.writeFileSync("youtube_oauth2_token.json", process.env.YOUTUBE_OAUTH2_TOKEN);
-    logger.info("Successfully created youtube_oauth2_token.json from environment variables.");
-  } catch (err) {
-    logger.error("Failed to write youtube_oauth2_token.json:", err);
-  }
-}
-
 
 const PORT = process.env.PORT || 5000;
 
 const httpServer = http.createServer(app);
 initWS(httpServer);
 
-// ── Warm up and auto-refresh PO token ───────────────────────────────────────
-getPoTokens().catch(() => {});
-setInterval(() => {
-  getPoTokens().catch(() => {});
-}, 20 * 60 * 1000);
+
 
 httpServer.listen(PORT, () => {
   logger.info(`Server running on port ${PORT} [${process.env.NODE_ENV}]`);
