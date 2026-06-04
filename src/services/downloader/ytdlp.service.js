@@ -36,7 +36,7 @@ export const getVideoInfo = (url) =>
     proc.stderr.on("data", (d) => (errOut += d.toString()));
     proc.on("error", (err) => {
       logger.error(`[yt-dlp info] spawn error: ${err.message}`);
-      reject(new AppError(`Failed to start video extractor: ${err.message}`, 500));
+      reject(new AppError(`Failed to process video URL. Internal extraction error.`, 500));
     });
     proc.on("close", (code) => {
       if (code !== 0) {
@@ -148,7 +148,7 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
 
     proc.on("error", (err) => {
       logger.error(`[yt-dlp download] spawn error: ${err.message}`);
-      reject(new AppError(`Failed to start download process: ${err.message}`, 500));
+      reject(new AppError(`Failed to start download process. Internal error.`, 500));
     });
 
     proc.stdout.on("data", (d) => {
