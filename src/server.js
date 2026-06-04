@@ -16,7 +16,7 @@ try {
 } catch (err) {
   logger.warn(`[startup] yt-dlp self-update failed, trying pip3 --no-cache-dir: ${err.message}`);
   try {
-    execSync("pip3 install -U yt-dlp --break-system-packages --no-cache-dir", { timeout: 60_000, stdio: "pipe" });
+    execSync("pip3 install -U yt-dlp yt-dlp-youtube-oauth2 --break-system-packages --no-cache-dir", { timeout: 60_000, stdio: "pipe" });
     const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
     logger.info(`[startup] yt-dlp pip-updated to: ${version}`);
   } catch (pipErr) {
@@ -31,6 +31,15 @@ if (process.env.YOUTUBE_COOKIES) {
     logger.info("Successfully created cookies.txt from environment variables.");
   } catch (err) {
     logger.error("Failed to write cookies.txt:", err);
+  }
+}
+
+if (process.env.YOUTUBE_OAUTH2_TOKEN) {
+  try {
+    fs.writeFileSync("youtube_oauth2_token.json", process.env.YOUTUBE_OAUTH2_TOKEN);
+    logger.info("Successfully created youtube_oauth2_token.json from environment variables.");
+  } catch (err) {
+    logger.error("Failed to write youtube_oauth2_token.json:", err);
   }
 }
 

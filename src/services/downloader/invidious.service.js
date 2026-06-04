@@ -6,15 +6,35 @@
 
 import { logger } from "../../utils/logger.js";
 
-// Public Invidious instances — we try them in order until one works
-const INVIDIOUS_INSTANCES = [
+// Public Invidious instances — fallback list
+let INVIDIOUS_INSTANCES = [
   "https://inv.tux.pizza",
   "https://invidious.privacydev.net",
-  "https://y.com.sb",
   "https://invidious.private.coffee",
   "https://vid.puffyan.us",
-  "https://invidious.io",
 ];
+
+let lastInstancesFetch = 0;
+
+const loadInstances = async () => {
+  if (Date.now() - lastInstancesFetch < 60 * 60 * 1000) return;
+  try {
+    const res = await fetch("https://api.invidious.io/instances.json?sort_by=health");
+    if (!res.ok) return;
+    const data = await res.json();
+    const valid = data
+      .filter(i => i[1] && i[1].api === true && i[1].type === "https")
+      .map(i => i[1].uri)
+      .slice(0, 8);
+    if (valid.length > 0) {
+      INVIDIOUS_INSTANCES = valid;
+      lastInstancesFetch = Date.now();
+      logger.info(`Loaded ${valid.length} Invidious instances dynamically.`);
+    }
+  } catch (err) {
+    logger.warn(`Failed to load dynamic Invidious instances: ${err.message}`);
+  }
+};
 
 /**
  * Extract YouTube video ID from any YouTube URL format
@@ -38,6 +58,7 @@ export const extractYouTubeId = (url) => {
  * Fetch from Invidious API with automatic instance fallback
  */
 const fetchFromInvidious = async (videoId) => {
+  await loadInstances();
   const errors = [];
   for (const instance of INVIDIOUS_INSTANCES) {
     try {

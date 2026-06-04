@@ -1,6 +1,6 @@
 import path from "path";
 import fs   from "fs";
-import { getVideoInfo } from "../services/downloader/ytdlp.service.js";
+import { getVideoInfo, tryExtractionWorker } from "../services/downloader/ytdlp.service.js";
 import { getYouTubeInfoViaInvidious, getYouTubeDownloadUrl, extractYouTubeId } from "../services/downloader/invidious.service.js";
 import { getCachedInfo, setCachedInfo } from "../services/cache/info.cache.js";
 import { Download }       from "../models/Download.model.js";
@@ -34,7 +34,13 @@ export const fetchInfo = asyncHandler(async (req, res) => {
       info = await getYouTubeInfoViaInvidious(url);
     } catch (invErr) {
       logger.warn(`[fetchInfo] Invidious failed (${invErr.message}), falling back to yt-dlp`);
-      info = await getVideoInfo(url);
+      try {
+        info = await getVideoInfo(url);
+      } catch (ytErr) {
+        logger.warn(`[fetchInfo] yt-dlp failed, trying extraction worker fallback`);
+        info = await tryExtractionWorker(url, null);
+        if (!info) throw ytErr; // if worker also fails, throw original yt-dlp error
+      }
     }
   } else {
     info = await getVideoInfo(url);
@@ -249,8 +255,17 @@ export const processDownload = asyncHandler(async (req, res, next) => {
     // For YouTube, use Invidious to get direct URL and redirect
     if (isYouTubeUrl(url)) {
       logger.info(`[process] YouTube URL detected, using Invidious for redirect`);
-      const invData = await getYouTubeDownloadUrl(url, { quality: quality || formatId });
-      return res.redirect(invData.streamUrl);
+      try {
+        const invData = await getYouTubeDownloadUrl(url, { quality: quality || formatId });
+        return res.redirect(invData.streamUrl);
+      } catch (err) {
+        logger.warn(`[process] Invidious failed, trying extraction worker`);
+        const workerInfo = await tryExtractionWorker(url, quality || formatId);
+        if (workerInfo && workerInfo.formats && workerInfo.formats.length > 0) {
+          return res.redirect(workerInfo.formats[0].url);
+        }
+        throw err;
+      }
     } else {
       // For other platforms, download on server via yt-dlp
       result = await downloadVideo(url, { formatId: formatId || quality });
@@ -306,9 +321,16 @@ export const processAsyncDownload = asyncHandler(async (req, res, next) => {
           task.isDirectUrl = true; // Signal frontend to redirect instead of download from server
         }
       })
-      .catch(err => {
+      .catch(async err => {
+        logger.warn(`[processAsync] Invidious failed, trying extraction worker`);
+        const workerInfo = await tryExtractionWorker(url, quality || formatId);
         const task = global.downloadTasks.get(taskId);
-        if (task) {
+        if (task && workerInfo && workerInfo.formats && workerInfo.formats.length > 0) {
+          task.status = "done";
+          task.filePath = workerInfo.formats[0].url;
+          task.fileSize = workerInfo.formats[0].filesize || 0;
+          task.isDirectUrl = true;
+        } else if (task) {
           task.status = "error";
           task.error = err.message;
         }

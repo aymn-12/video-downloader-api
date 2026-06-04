@@ -13,6 +13,9 @@ RUN apt-get update && apt-get install -y \
 RUN curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && \
     chmod a+rx /usr/local/bin/yt-dlp
 
+# Install yt-dlp plugins
+RUN pip3 install yt-dlp-youtube-oauth2 --break-system-packages --no-cache-dir
+
 WORKDIR /app
 
 # Copy package files and install production dependencies

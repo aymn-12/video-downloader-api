@@ -15,9 +15,28 @@ const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : pat
 const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
 
-// YouTube extractor args — use web_embedded to bypass bot detection without triggering DRM
-// tv client causes DRM on all formats (see github.com/yt-dlp/yt-dlp/issues/12563)
-const YT_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=web_embedded,web,default"];
+// YouTube extractor args
+const YT_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=mweb,web_embedded,web", "--add-headers", "Referer:https://www.youtube.com/"];
+
+export const tryExtractionWorker = async (url, quality) => {
+  const workerUrl = process.env.EXTRACTION_WORKER_URL;
+  if (!workerUrl) return null;
+  try {
+    const res = await fetch(`${workerUrl}/extract`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key": process.env.WORKER_API_KEY || ""
+      },
+      body: JSON.stringify({ url, quality })
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    logger.error(`[Extraction Worker] Failed: ${err.message}`);
+    return null;
+  }
+};
 
 /** استخرج معلومات الفيديو بدون تنزيل */
 export const getVideoInfo = (url) =>
@@ -32,7 +51,15 @@ export const getVideoInfo = (url) =>
       "--no-warnings",
       "--socket-timeout", "15"
     ];
-    if (isYouTube) args.push(...YT_EXTRACTOR_ARGS);
+    if (isYouTube) {
+      args.push(...YT_EXTRACTOR_ARGS);
+      if (fs.existsSync(path.join(process.cwd(), "youtube_oauth2_token.json"))) {
+        args.push("--username", "oauth2", "--password", "");
+      }
+      if (process.env.RESIDENTIAL_PROXY) {
+        args.push("--proxy", process.env.RESIDENTIAL_PROXY);
+      }
+    }
     if (hasCookies()) args.push("--cookies", COOKIES_PATH);
     args.push(url);
 
@@ -142,7 +169,15 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       "-o", outTpl,
     ];
 
-    if (isYouTube) args.push(...YT_EXTRACTOR_ARGS);
+    if (isYouTube) {
+      args.push(...YT_EXTRACTOR_ARGS);
+      if (fs.existsSync(path.join(process.cwd(), "youtube_oauth2_token.json"))) {
+        args.push("--username", "oauth2", "--password", "");
+      }
+      if (process.env.RESIDENTIAL_PROXY) {
+        args.push("--proxy", process.env.RESIDENTIAL_PROXY);
+      }
+    }
 
     if (opts.cookies) {
       args.push("--cookies", opts.cookies);
