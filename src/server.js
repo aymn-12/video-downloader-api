@@ -7,17 +7,23 @@ import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
 
 // ── Update yt-dlp to latest version at startup ──────────────────────────────
-// Render fast-deploys JS files without rebuilding Docker, so we must update here
 try {
-  logger.info("[startup] Downloading latest yt-dlp...");
-  execSync(
-    "curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp-new && chmod a+rx /tmp/yt-dlp-new && mv /tmp/yt-dlp-new /usr/local/bin/yt-dlp",
-    { timeout: 30_000, stdio: "pipe" }
-  );
+  logger.info("[startup] Updating yt-dlp via pip3...");
+  execSync("pip3 install -U yt-dlp --break-system-packages", { timeout: 60_000, stdio: "pipe" });
   const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
   logger.info(`[startup] yt-dlp updated to: ${version}`);
 } catch (err) {
-  logger.warn(`[startup] Could not update yt-dlp: ${err.message}`);
+  logger.warn(`[startup] pip3 update failed, trying curl: ${err.message}`);
+  try {
+    execSync(
+      "curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp-new && chmod a+rx /tmp/yt-dlp-new && mv -f /tmp/yt-dlp-new /usr/local/bin/yt-dlp",
+      { timeout: 60_000, stdio: "pipe" }
+    );
+    const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
+    logger.info(`[startup] yt-dlp curl-updated to: ${version}`);
+  } catch (curlErr) {
+    logger.error(`[startup] All update methods failed: ${curlErr.message}`);
+  }
 }
 
 // ── Write YouTube cookies from env var ──────────────────────────────────────

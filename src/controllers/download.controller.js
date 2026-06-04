@@ -430,10 +430,10 @@ export const diagnoseYtdlp = asyncHandler(async (req, res) => {
     p.on("close", () => { results.ytdlpVersionBefore = out.trim() || err.trim(); resolve(); });
   });
 
-  // Try to update via pip3
+  // Try to update via pip3 (--break-system-packages needed on Debian/PEP668)
   await new Promise(resolve => {
     let out = ""; let err = "";
-    const p = spawnProc("pip3", ["install", "-U", "yt-dlp"]);
+    const p = spawnProc("pip3", ["install", "-U", "yt-dlp", "--break-system-packages"]);
     p.stdout.on("data", d => out += d); p.stderr.on("data", d => err += d);
     p.on("close", code => {
       results.pip3UpdateExitCode = code;
