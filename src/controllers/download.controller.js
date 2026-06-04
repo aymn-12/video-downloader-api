@@ -338,12 +338,6 @@ export const processAsyncDownload = asyncHandler(async (req, res, next) => {
   } else {
     // Other platforms: download via yt-dlp to server
     downloadVideo(url, { formatId, quality }, (pct, eta, speed) => {
-    const task = global.downloadTasks.get(taskId);
-    if (task) {
-      task.status = "downloading";
-      task.percent = pct;
-      task.eta = eta;
-      task.speed = speed;
       const task = global.downloadTasks.get(taskId);
       if (task) {
         task.status = "downloading";
