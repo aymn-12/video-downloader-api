@@ -108,18 +108,19 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     const id     = uuid();
     const outTpl = path.join(TMPDIR, `${id}.%(ext)s`);
 
-    let fmt = "bestvideo+bestaudio/best";
+    let fmt = "bestvideo*+bestaudio/best";
     
-    if (opts.quality === "audio") {
-      fmt = "bestaudio/best";
-    } else if (opts.formatId) {
-      // If formatId is provided (e.g., '399+251'), append '/best' so it always falls back if the specific formats expire or fail
-      fmt = opts.formatId.includes("/best") ? opts.formatId : `${opts.formatId}/best`;
-    } else if (opts.quality) {
-      const heightMatch = opts.quality.match(/(\d+)p?/);
-      if (heightMatch && heightMatch[1]) {
-        fmt = `bestvideo[height<=${heightMatch[1]}]+bestaudio/best`;
+    if (opts.quality) {
+      if (opts.quality === "audio") {
+        fmt = "bestaudio/best";
+      } else {
+        const heightMatch = opts.quality.match(/(\d+)p?/);
+        if (heightMatch && heightMatch[1]) {
+          fmt = `bestvideo[height<=${heightMatch[1]}]+bestaudio/bestvideo*+bestaudio/best`;
+        }
       }
+    } else if (opts.formatId) {
+      fmt = opts.formatId.includes("/best") ? opts.formatId : `${opts.formatId}/bestvideo*+bestaudio/best`;
     }
 
     const args = [
