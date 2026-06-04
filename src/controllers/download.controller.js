@@ -430,17 +430,29 @@ export const diagnoseYtdlp = asyncHandler(async (req, res) => {
     p.on("close", () => { results.ytdlpVersionBefore = out.trim() || err.trim(); resolve(); });
   });
 
-  // Try to update via pip3 (--break-system-packages needed on Debian/PEP668)
+  // Try yt-dlp self-update first (downloads directly from GitHub, bypasses pip cache)
   await new Promise(resolve => {
     let out = ""; let err = "";
-    const p = spawnProc("pip3", ["install", "-U", "yt-dlp", "--break-system-packages"]);
+    const p = spawnProc(YTDLP_BIN, ["-U"]);
     p.stdout.on("data", d => out += d); p.stderr.on("data", d => err += d);
     p.on("close", code => {
-      results.pip3UpdateExitCode = code;
-      results.pip3UpdateOutput = (out + err).slice(0, 1000);
-      resolve();
+      results.selfUpdateExitCode = code;
+      results.selfUpdateOutput = (out + err).slice(0, 1000);
+      // If self-update failed, try pip3 --no-cache-dir
+      if (code !== 0) {
+        const p2 = spawnProc("pip3", ["install", "-U", "yt-dlp", "--break-system-packages", "--no-cache-dir"]);
+        let out2 = ""; let err2 = "";
+        p2.stdout.on("data", d => out2 += d); p2.stderr.on("data", d => err2 += d);
+        p2.on("close", code2 => {
+          results.pip3FallbackExitCode = code2;
+          results.pip3FallbackOutput = (out2 + err2).slice(0, 500);
+          resolve();
+        });
+      } else {
+        resolve();
+      }
     });
-    setTimeout(() => { p.kill(); results.pip3UpdateOutput = "TIMED OUT (30s)"; resolve(); }, 30000);
+    setTimeout(() => { p.kill(); results.selfUpdateOutput = "TIMED OUT (30s)"; resolve(); }, 30000);
   });
 
   // Get yt-dlp version after update

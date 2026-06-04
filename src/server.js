@@ -8,21 +8,19 @@ import { logger }    from "./utils/logger.js";
 
 // ── Update yt-dlp to latest version at startup ──────────────────────────────
 try {
-  logger.info("[startup] Updating yt-dlp via pip3...");
-  execSync("pip3 install -U yt-dlp --break-system-packages", { timeout: 60_000, stdio: "pipe" });
+  logger.info("[startup] Self-updating yt-dlp...");
+  // yt-dlp -U downloads latest binary directly from GitHub (bypasses pip cache)
+  execSync("yt-dlp -U", { timeout: 60_000, stdio: "pipe" });
   const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
   logger.info(`[startup] yt-dlp updated to: ${version}`);
 } catch (err) {
-  logger.warn(`[startup] pip3 update failed, trying curl: ${err.message}`);
+  logger.warn(`[startup] yt-dlp self-update failed, trying pip3 --no-cache-dir: ${err.message}`);
   try {
-    execSync(
-      "curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp-new && chmod a+rx /tmp/yt-dlp-new && mv -f /tmp/yt-dlp-new /usr/local/bin/yt-dlp",
-      { timeout: 60_000, stdio: "pipe" }
-    );
+    execSync("pip3 install -U yt-dlp --break-system-packages --no-cache-dir", { timeout: 60_000, stdio: "pipe" });
     const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
-    logger.info(`[startup] yt-dlp curl-updated to: ${version}`);
-  } catch (curlErr) {
-    logger.error(`[startup] All update methods failed: ${curlErr.message}`);
+    logger.info(`[startup] yt-dlp pip-updated to: ${version}`);
+  } catch (pipErr) {
+    logger.error(`[startup] All update methods failed: ${pipErr.message}`);
   }
 }
 
