@@ -1,11 +1,26 @@
 import "dotenv/config";
 import http          from "http";
 import fs            from "fs";
+import { execSync }  from "child_process";
 import app           from "./app.js";
 import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
 
-// Create cookies.txt dynamically from Render Environment Variable if provided
+// ── Update yt-dlp to latest version at startup ──────────────────────────────
+// Render fast-deploys JS files without rebuilding Docker, so we must update here
+try {
+  logger.info("[startup] Downloading latest yt-dlp...");
+  execSync(
+    "curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp-new && chmod a+rx /tmp/yt-dlp-new && mv /tmp/yt-dlp-new /usr/local/bin/yt-dlp",
+    { timeout: 30_000, stdio: "pipe" }
+  );
+  const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
+  logger.info(`[startup] yt-dlp updated to: ${version}`);
+} catch (err) {
+  logger.warn(`[startup] Could not update yt-dlp: ${err.message}`);
+}
+
+// ── Write YouTube cookies from env var ──────────────────────────────────────
 if (process.env.YOUTUBE_COOKIES) {
   try {
     fs.writeFileSync("cookies.txt", process.env.YOUTUBE_COOKIES);
