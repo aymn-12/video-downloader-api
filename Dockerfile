@@ -28,5 +28,5 @@ ENV NODE_ENV="production"
 # Expose the API port
 EXPOSE 5000
 
-# Start the application using Bun native process management (runs both api and worker via index.ts)
-CMD ["bun", "run", "start"]
+# Start the application — download latest yt-dlp first to ensure compatibility
+CMD ["sh", "-c", "curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod a+rx /usr/local/bin/yt-dlp && yt-dlp --version && bun run start"]
