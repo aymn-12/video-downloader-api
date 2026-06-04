@@ -114,13 +114,13 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     } else if (opts.quality === "audio") {
       fmt = "bestaudio/best";
     } else if (opts.quality === "1080p") {
-      fmt = "bestvideo[height<=1080][ext=mp4]+bestaudio/best";
+      fmt = "bestvideo[height<=1080]+bestaudio/best";
     } else if (opts.quality === "720p") {
-      fmt = "bestvideo[height<=720][ext=mp4]+bestaudio/best";
+      fmt = "bestvideo[height<=720]+bestaudio/best";
     } else if (opts.quality === "480p") {
-      fmt = "bestvideo[height<=480][ext=mp4]+bestaudio/best";
+      fmt = "bestvideo[height<=480]+bestaudio/best";
     } else {
-      fmt = "bestvideo[ext=mp4]+bestaudio/best/best";
+      fmt = "bestvideo+bestaudio/best";
     }
 
     const args = [
