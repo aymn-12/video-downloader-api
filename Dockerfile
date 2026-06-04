@@ -24,7 +24,6 @@ COPY . .
 
 # Set environment variables for production
 ENV NODE_ENV="production"
-ENV YTDLP_PATH="yt-dlp"
 
 # Expose the API port
 EXPOSE 5000
