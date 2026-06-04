@@ -11,9 +11,12 @@ import ffmpegStatic   from "ffmpeg-static";
 const YTDLP  = process.env.YTDLP_PATH ? path.resolve(process.env.YTDLP_PATH) : "yt-dlp";
 const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : path.resolve("./temp/downloads");
 
-// Global cookies file for authentication (e.g., Instagram Stories)
-const COOKIES_PATH = path.resolve("./cookies.txt");
+// Cookies file — resolved from process working directory (where server.js writes it)
+const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
+
+// YouTube extractor args — use TV + Android clients to bypass bot protection on cloud IPs
+const YT_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=tv,android_vr,web_safari"];
 
 /** استخرج معلومات الفيديو بدون تنزيل */
 export const getVideoInfo = (url) =>
@@ -21,12 +24,14 @@ export const getVideoInfo = (url) =>
     let output = "";
     let errOut = "";
 
+    const isYouTube = /youtu\.?be/.test(url);
     const args = [
       "--dump-json",
       "--no-playlist",
       "--no-warnings",
       "--socket-timeout", "15"
     ];
+    if (isYouTube) args.push(...YT_EXTRACTOR_ARGS);
     if (hasCookies()) args.push("--cookies", COOKIES_PATH);
     args.push(url);
 
@@ -123,17 +128,20 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     // YouTube format IDs expire quickly — using quality-based selection is more reliable.
 
 
+    const isYouTube = /youtu\.?be/.test(url);
     const args = [
       "--no-playlist",
       "-f", fmt,
       "--merge-output-format", opts.quality === "audio" ? "mp3" : "mp4",
       "--ffmpeg-location", ffmpegStatic,
-      "--concurrent-fragments", "10",
+      "--concurrent-fragments", "4",
       "--newline",
       "--no-warnings",
       "--socket-timeout", "30",
       "-o", outTpl,
     ];
+
+    if (isYouTube) args.push(...YT_EXTRACTOR_ARGS);
 
     if (opts.cookies) {
       args.push("--cookies", opts.cookies);
