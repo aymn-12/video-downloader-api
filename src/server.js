@@ -5,6 +5,7 @@ import { execSync }  from "child_process";
 import app           from "./app.js";
 import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
+import { getPoTokens } from "./services/poToken.service.js";
 
 // ── Update yt-dlp to latest version at startup ──────────────────────────────
 try {
@@ -48,6 +49,12 @@ const PORT = process.env.PORT || 5000;
 
 const httpServer = http.createServer(app);
 initWS(httpServer);
+
+// ── Warm up and auto-refresh PO token ───────────────────────────────────────
+getPoTokens().catch(() => {});
+setInterval(() => {
+  getPoTokens().catch(() => {});
+}, 20 * 60 * 1000);
 
 httpServer.listen(PORT, () => {
   logger.info(`Server running on port ${PORT} [${process.env.NODE_ENV}]`);

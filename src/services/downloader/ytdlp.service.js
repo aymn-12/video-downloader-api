@@ -15,8 +15,26 @@ const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : pat
 const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
 
-// YouTube extractor args
-const YT_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=mweb,web_embedded,web", "--add-headers", "Referer:https://www.youtube.com/"];
+import { getPoTokens } from './poToken.service.js';
+
+// YouTube extractor args function (dynamic with PO Token)
+const buildYtExtractorArgs = async () => {
+  const tokens = await getPoTokens();
+
+  if (tokens?.visitorData && tokens?.poToken) {
+    return [
+      "--extractor-args",
+      `youtube:player_client=web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`,
+    ];
+  }
+
+  // Fallback if token generation failed: try android_vr client
+  logger.warn('[yt-dlp] No PO token available, falling back to android_vr client');
+  return [
+    "--extractor-args",
+    "youtube:player_client=android_vr,mweb,web_embedded",
+  ];
+};
 
 export const tryExtractionWorker = async (url, quality) => {
   const workerUrl = process.env.EXTRACTION_WORKER_URL;
@@ -40,7 +58,7 @@ export const tryExtractionWorker = async (url, quality) => {
 
 /** استخرج معلومات الفيديو بدون تنزيل */
 export const getVideoInfo = (url) =>
-  new Promise((resolve, reject) => {
+  new Promise(async (resolve, reject) => {
     let output = "";
     let errOut = "";
 
@@ -52,7 +70,7 @@ export const getVideoInfo = (url) =>
       "--socket-timeout", "15"
     ];
     if (isYouTube) {
-      args.push(...YT_EXTRACTOR_ARGS);
+      args.push(...(await buildYtExtractorArgs()));
       if (fs.existsSync(path.join(process.cwd(), "youtube_oauth2_token.json"))) {
         args.push("--username", "oauth2", "--password", "");
       }
@@ -137,7 +155,7 @@ export const getVideoInfo = (url) =>
  * @returns {Promise<{ filePath: string, title: string, fileSize: number }>}
  */
 export const downloadVideo = (url, opts = {}, onProgress) =>
-  new Promise((resolve, reject) => {
+  new Promise(async (resolve, reject) => {
     const id     = uuid();
     const outTpl = path.join(TMPDIR, `${id}.%(ext)s`);
 
@@ -170,7 +188,7 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     ];
 
     if (isYouTube) {
-      args.push(...YT_EXTRACTOR_ARGS);
+      args.push(...(await buildYtExtractorArgs()));
       if (fs.existsSync(path.join(process.cwd(), "youtube_oauth2_token.json"))) {
         args.push("--username", "oauth2", "--password", "");
       }
