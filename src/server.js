@@ -1,8 +1,20 @@
 import "dotenv/config";
 import http          from "http";
+import fs            from "fs";
 import app           from "./app.js";
 import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
+
+// Create cookies.txt dynamically from Render Environment Variable if provided
+if (process.env.YOUTUBE_COOKIES) {
+  try {
+    fs.writeFileSync("cookies.txt", process.env.YOUTUBE_COOKIES);
+    logger.info("Successfully created cookies.txt from environment variables.");
+  } catch (err) {
+    logger.error("Failed to write cookies.txt:", err);
+  }
+}
+
 
 const PORT = process.env.PORT || 5000;
 
