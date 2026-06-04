@@ -15,7 +15,7 @@ const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : pat
 const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
 
-import { getPoTokens } from './poToken.service.js';
+import { getPoTokens } from '../poToken.service.js';
 
 // YouTube extractor args function (dynamic with PO Token)
 const buildYtExtractorArgs = async () => {

@@ -1,5 +1,5 @@
 import { generate } from 'youtube-po-token-generator';
-import { logger } from '../../utils/logger.js';
+import { logger } from '../utils/logger.js';
 
 const TTL_MS = 25 * 60 * 1000; // 25 minutes (tokens expire ~30min)
 
