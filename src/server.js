@@ -7,23 +7,28 @@ import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
 import { getPoTokens } from "./services/poToken.service.js";
 
-// ── Update yt-dlp to latest version at startup ──────────────────────────────
-try {
-  logger.info("[startup] Self-updating yt-dlp...");
-  // yt-dlp -U downloads latest binary directly from GitHub (bypasses pip cache)
-  execSync("yt-dlp -U", { timeout: 60_000, stdio: "pipe" });
-  const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
-  logger.info(`[startup] yt-dlp updated to: ${version}`);
-} catch (err) {
-  logger.warn(`[startup] yt-dlp self-update failed, trying pip3 --no-cache-dir: ${err.message}`);
-  try {
-    execSync("pip3 install -U yt-dlp yt-dlp-youtube-oauth2 --break-system-packages --no-cache-dir", { timeout: 60_000, stdio: "pipe" });
-    const version = execSync("yt-dlp --version", { encoding: "utf8", timeout: 5000 }).trim();
-    logger.info(`[startup] yt-dlp pip-updated to: ${version}`);
-  } catch (pipErr) {
-    logger.error(`[startup] All update methods failed: ${pipErr.message}`);
+import { exec }  from "child_process";
+
+// ── Update yt-dlp to latest version in background ───────────────────────────
+logger.info("[startup] Starting yt-dlp update in background...");
+exec("yt-dlp -U", { timeout: 60_000 }, (err) => {
+  if (!err) {
+    exec("yt-dlp --version", (err, stdout) => {
+      if (!err) logger.info(`[startup] yt-dlp updated to: ${stdout.trim()}`);
+    });
+  } else {
+    logger.warn(`[startup] yt-dlp self-update failed, trying pip3 --no-cache-dir: ${err.message}`);
+    exec("pip3 install -U yt-dlp yt-dlp-youtube-oauth2 --break-system-packages --no-cache-dir", { timeout: 120_000 }, (pipErr) => {
+      if (!pipErr) {
+        exec("yt-dlp --version", (err, stdout) => {
+          if (!err) logger.info(`[startup] yt-dlp pip-updated to: ${stdout.trim()}`);
+        });
+      } else {
+        logger.error(`[startup] All update methods failed: ${pipErr.message}`);
+      }
+    });
   }
-}
+});
 
 // ── Write YouTube cookies from env var ──────────────────────────────────────
 if (process.env.YOUTUBE_COOKIES) {
