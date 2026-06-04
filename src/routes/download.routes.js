@@ -1,5 +1,5 @@
 import { Router }                        from "express";
-import { fetchInfo, startDownload, getDownloadStatus, streamFile, proxyDownload, processDownload, proxyThumbnail, processAsyncDownload, getTaskProgress, downloadTaskFile } from "../controllers/download.controller.js";
+import { fetchInfo, startDownload, getDownloadStatus, streamFile, proxyDownload, processDownload, proxyThumbnail, processAsyncDownload, getTaskProgress, downloadTaskFile, diagnoseYtdlp } from "../controllers/download.controller.js";
 import { protect, optionalAuth }           from "../middlewares/auth.middleware.js";
 import { downloadLimiter, speedLimiter } from "../middlewares/security/rateLimiter.js";
 import { blockSSRF }                     from "../middlewares/security/sanitize.js";
@@ -61,5 +61,8 @@ router.get("/process", processDownload);
 
 // Thumbnail image proxy to bypass CORS/Hotlink restrictions
 router.get("/thumbnail", proxyThumbnail);
+
+// Diagnostic endpoint — shows exact yt-dlp output for debugging on Render
+router.get("/diagnose", diagnoseYtdlp);
 
 export default router;

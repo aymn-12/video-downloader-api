@@ -389,3 +389,40 @@ export const proxyThumbnail = asyncHandler(async (req, res) => {
     res.status(404).send();
   }
 });
+
+// GET /api/v1/download/diagnose?url=...
+// Returns raw yt-dlp output for debugging on Render
+import { spawn as spawnProc } from "child_process";
+import os from "os";
+const YTDLP_BIN = process.env.YTDLP_PATH ? path.resolve(process.env.YTDLP_PATH) : "yt-dlp";
+const COOKIES_FILE = path.join(process.cwd(), "cookies.txt");
+
+export const diagnoseYtdlp = asyncHandler(async (req, res) => {
+  const url = req.query.url || "https://youtu.be/EBHnLL7BpsQ";
+
+  const results = { url, platform: os.platform(), arch: os.arch(), cwd: process.cwd(), cookiesExist: fs.existsSync(COOKIES_FILE), cookiesPath: COOKIES_FILE, env: { NODE_ENV: process.env.NODE_ENV, YTDLP_PATH: process.env.YTDLP_PATH || "not set", YOUTUBE_COOKIES: process.env.YOUTUBE_COOKIES ? `set (${process.env.YOUTUBE_COOKIES.length} chars)` : "NOT SET" } };
+
+  // Get yt-dlp version
+  await new Promise(resolve => {
+    let out = ""; let err = "";
+    const p = spawnProc(YTDLP_BIN, ["--version"]);
+    p.stdout.on("data", d => out += d); p.stderr.on("data", d => err += d);
+    p.on("close", () => { results.ytdlpVersion = out.trim() || err.trim(); resolve(); });
+  });
+
+  // List formats
+  const args = ["--list-formats", "--no-warnings", "--socket-timeout", "20",
+    "--extractor-args", "youtube:player_client=web_embedded,web,default"];
+  if (results.cookiesExist) args.push("--cookies", COOKIES_FILE);
+  args.push(url);
+
+  await new Promise(resolve => {
+    let out = ""; let err = "";
+    const p = spawnProc(YTDLP_BIN, args);
+    p.stdout.on("data", d => out += d); p.stderr.on("data", d => err += d);
+    p.on("close", code => { results.listFormatsExitCode = code; results.listFormatsOutput = out.slice(0, 3000); results.listFormatsErrors = err.slice(0, 2000); resolve(); });
+    setTimeout(() => { p.kill(); results.listFormatsOutput = "TIMED OUT"; resolve(); }, 30000);
+  });
+
+  res.json(results);
+});
