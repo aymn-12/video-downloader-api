@@ -17,10 +17,13 @@ const isYouTubeUrl = (url) => /youtu\.?be/.test(url);
 export const fetchInfo = asyncHandler(async (req, res) => {
   const { url } = req.body;
 
-  // ── 1. Try Redis cache ────────────────────────────────────
-  const cached = await getCachedInfo(url);
-  if (cached) {
-    return res.json({ status: "success", cached: true, data: cached });
+  // ── 1. Try Redis cache (bypass for YouTube as format URLs expire fast) ──
+  let cached = null;
+  if (!isYouTubeUrl(url)) {
+    cached = await getCachedInfo(url);
+    if (cached) {
+      return res.json({ status: "success", cached: true, data: cached });
+    }
   }
 
   // ── 2. YouTube → use Invidious (bypasses datacenter IP block) ────
@@ -238,11 +241,20 @@ global.downloadTasks = global.downloadTasks || new Map();
 
 // GET /api/v1/download/process?url=...&formatId=...&title=...
 export const processDownload = asyncHandler(async (req, res, next) => {
-  const { url, formatId, title = "video" } = req.query;
-  if (!url || !formatId) return next(new AppError("URL and formatId are required", 400));
+  const { url, formatId, quality, title = "video" } = req.query;
+  if (!url || (!formatId && !quality)) return next(new AppError("URL and formatId/quality are required", 400));
 
   try {
-    const result = await downloadVideo(url, { formatId });
+    let result;
+    // For YouTube, use Invidious to get direct URL and redirect
+    if (isYouTubeUrl(url)) {
+      logger.info(`[process] YouTube URL detected, using Invidious for redirect`);
+      const invData = await getYouTubeDownloadUrl(url, { quality: quality || formatId });
+      return res.redirect(invData.streamUrl);
+    } else {
+      // For other platforms, download on server via yt-dlp
+      result = await downloadVideo(url, { formatId: formatId || quality });
+    }
     
     if (!result || !result.filePath) {
       return next(new AppError("Failed to process video on server", 500));
@@ -281,45 +293,75 @@ export const processAsyncDownload = asyncHandler(async (req, res, next) => {
   res.status(202).json({ status: "success", taskId });
 
   // Process asynchronously
-  downloadVideo(url, { formatId, quality }, (pct, eta, speed) => {
+  if (isYouTubeUrl(url)) {
+    // For YouTube, just get the URL via Invidious without downloading to server
+    getYouTubeDownloadUrl(url, { quality: quality || formatId })
+      .then(result => {
+        const task = global.downloadTasks.get(taskId);
+        if (task && result && result.streamUrl) {
+          task.status = "done";
+          // We pass the streamUrl as filePath so the frontend can redirect to it
+          task.filePath = result.streamUrl;
+          task.fileSize = result.filesize;
+          task.isDirectUrl = true; // Signal frontend to redirect instead of download from server
+        }
+      })
+      .catch(err => {
+        const task = global.downloadTasks.get(taskId);
+        if (task) {
+          task.status = "error";
+          task.error = err.message;
+        }
+      });
+  } else {
+    // Other platforms: download via yt-dlp to server
+    downloadVideo(url, { formatId, quality }, (pct, eta, speed) => {
     const task = global.downloadTasks.get(taskId);
     if (task) {
       task.status = "downloading";
       task.percent = pct;
       task.eta = eta;
       task.speed = speed;
-      
-      // If yt-dlp percent jumps back to 0 or sits at 100 but not finished, it might be merging
-      if (pct === 100) {
-        task.status = "merging";
-      }
-    }
-  }).then(result => {
-    const task = global.downloadTasks.get(taskId);
-    if (task && result && result.filePath) {
-      task.status = "done";
-      task.filePath = result.filePath;
-      task.fileSize = result.fileSize;
-      
-      // Auto-cleanup task and file after 10 minutes if not downloaded
-      setTimeout(() => {
-        if (global.downloadTasks.has(taskId)) {
-          fs.unlink(result.filePath, () => {});
-          global.downloadTasks.delete(taskId);
+      const task = global.downloadTasks.get(taskId);
+      if (task) {
+        task.status = "downloading";
+        task.percent = pct;
+        task.eta = eta;
+        task.speed = speed;
+        
+        // If yt-dlp percent jumps back to 0 or sits at 100 but not finished, it might be merging
+        if (pct === 100) {
+          task.status = "merging";
         }
-      }, 10 * 60 * 1000);
-    } else if (task) {
-      task.status = "error";
-      task.error = "Failed to process video";
-    }
-  }).catch(err => {
-    const task = global.downloadTasks.get(taskId);
-    if (task) {
-      task.status = "error";
-      task.error = err.message;
-    }
-    logger.error(`[processAsync] Error: ${err.message}`);
-  });
+      }
+    }).then(result => {
+      const task = global.downloadTasks.get(taskId);
+      if (task && result && result.filePath) {
+        task.status = "done";
+        task.filePath = result.filePath;
+        task.fileSize = result.fileSize;
+        task.isDirectUrl = false;
+        
+        // Auto-cleanup task and file after 10 minutes if not downloaded
+        setTimeout(() => {
+          if (global.downloadTasks.has(taskId)) {
+            fs.unlink(result.filePath, () => {});
+            global.downloadTasks.delete(taskId);
+          }
+        }, 10 * 60 * 1000);
+      } else if (task) {
+        task.status = "error";
+        task.error = "Failed to process video";
+      }
+    }).catch(err => {
+      const task = global.downloadTasks.get(taskId);
+      if (task) {
+        task.status = "error";
+        task.error = err.message;
+      }
+      logger.error(`[processAsync] Error: ${err.message}`);
+    });
+  }
 });
 
 // GET /api/v1/download/progress/:taskId
