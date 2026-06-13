@@ -1,4 +1,5 @@
 import express           from "express";
+import compression       from "compression";
 import cors              from "cors";
 import helmet            from "helmet";
 import morgan            from "morgan";
@@ -35,6 +36,16 @@ const app = express();
 // ── Security headers ────────────────────────────────────────
 app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
+
+// ── Compression (gzip/brotli) for faster response sizes ────
+app.use(compression({
+  level: 6,
+  threshold: 1024,
+  filter: (req, res) => {
+    if (req.headers["x-no-compression"]) return false;
+    return compression.filter(req, res);
+  },
 }));
 
 // ── CORS ────────────────────────────────────────────────────

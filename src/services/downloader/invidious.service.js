@@ -25,7 +25,7 @@ const loadInstances = async () => {
     const valid = data
       .filter(i => i[1] && i[1].api === true && i[1].type === "https")
       .map(i => i[1].uri)
-      .slice(0, 8);
+      .slice(0, 5);
     if (valid.length > 0) {
       INVIDIOUS_INSTANCES = valid;
       lastInstancesFetch = Date.now();
@@ -63,7 +63,7 @@ const fetchFromInvidious = async (videoId) => {
   for (const instance of INVIDIOUS_INSTANCES) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
+      const timer = setTimeout(() => controller.abort(), 6_000);
       const res = await fetch(`${instance}/api/v1/videos/${videoId}?fields=title,author,lengthSeconds,videoThumbnails,adaptiveFormats,formatStreams`, {
         signal: controller.signal,
         headers: { "User-Agent": "Mozilla/5.0" },

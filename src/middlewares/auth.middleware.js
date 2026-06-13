@@ -12,7 +12,7 @@ export const protect = asyncHandler(async (req, _res, next) => {
   if (!token) return next(new AppError("يرجى تسجيل الدخول أولاً", 401));
 
   const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  const user    = await User.findById(decoded.id);
+  const user    = await User.findById(decoded.id).lean();
 
   if (!user)          return next(new AppError("المستخدم غير موجود", 401));
   if (!user.isVerified) return next(new AppError("يرجى التحقق من البريد الإلكتروني", 403));
@@ -29,7 +29,7 @@ export const optionalAuth = asyncHandler(async (req, _res, next) => {
   if (!token) return next();
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id);
+    req.user = await User.findById(decoded.id).lean();
   } catch { /* expired or invalid — continue as guest */ }
   next();
 });

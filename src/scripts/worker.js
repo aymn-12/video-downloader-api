@@ -20,28 +20,23 @@ const worker = new Worker(
     const notify = (type, payload) =>
       notifyUser(userId, { type, downloadId, ...payload });
 
-    await Download.findByIdAndUpdate(downloadId, { status: "processing", progress: 0 });
+    Download.findByIdAndUpdate(downloadId, { status: "processing", progress: 0 }).catch(() => {});
     notify("progress", { progress: 0, status: "processing" });
 
     const { filePath, title, fileSize } = await downloadVideo(
       url,
       { quality, format },
-      async (progress, eta, speed) => {
-        await job.updateProgress(progress);
-        await Download.findByIdAndUpdate(downloadId, { progress });
+      (progress, eta, speed) => {
+        job.updateProgress(progress);
         notify("progress", { progress, eta, speed, status: "processing" });
       }
     );
 
     scheduleDelete(filePath, TTL);
 
-    await Download.findByIdAndUpdate(downloadId, {
-      status:   "done",
-      progress: 100,
-      title,
-      fileSize,
-      filePath,
-    });
+    Download.findByIdAndUpdate(downloadId, {
+      status: "done", progress: 100, title, fileSize, filePath,
+    }).catch(() => {});
 
     notify("done", { progress: 100, title, fileSize, status: "done" });
     logger.info(`[worker] job ${job.id} done | ${title}`);
@@ -50,7 +45,7 @@ const worker = new Worker(
   },
   {
     connection:  redis,
-    concurrency: 3,
+    concurrency: 5,
   }
 );
 

@@ -14,7 +14,8 @@ export const getHistory = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .select("-ip -userAgent"),
+      .select("-ip -userAgent -updatedAt -__v")
+      .lean(),
     Download.countDocuments({ user: req.user._id }),
   ]);
 

@@ -93,7 +93,9 @@ export const getVideoInfo = (url) =>
       "--dump-json",
       "--no-playlist",
       "--no-warnings",
-      "--socket-timeout", "15"
+      "--no-check-certificate",
+      "--extractor-retries", "1",
+      "--socket-timeout", "10"
     ];
     if (isYouTube) {
       args.push(...(await buildYtArgs()));
@@ -105,45 +107,44 @@ export const getVideoInfo = (url) =>
     args.push(url);
 
     const proc = spawn(YTDLP, args);
+    const ttl = setTimeout(() => {
+      proc.kill();
+      reject(new AppError("Video info fetch timed out. The platform may be slow or blocking requests.", 504));
+    }, 30_000);
 
     proc.stdout.on("data", (d) => (output += d.toString()));
     proc.stderr.on("data", (d) => (errOut += d.toString()));
     proc.on("error", (err) => {
+      clearTimeout(ttl);
       logger.error(`[yt-dlp info] spawn error: ${err.message}`);
       reject(new AppError(`Failed to process video URL. Internal extraction error.`, 500));
     });
     proc.on("close", (code) => {
+      clearTimeout(ttl);
       if (code !== 0) {
         logger.error(`[yt-dlp info] exit ${code}: ${errOut}`);
         
-        // Extract the actual error message from yt-dlp if available
         let userError = "Failed to process this URL. It might be private, deleted, or unsupported.";
         if (errOut) {
           const match = errOut.match(/ERROR:\s*(.+)/i);
           if (match && match[1]) {
             const rawError = match[1].trim();
             
-            // Translate common errors to professional English
             if (rawError.includes("No video could be found in this tweet")) {
               userError = "Sorry, we couldn't find a video at this link. The content might be private, deleted, or requires login.";
-            } else if (rawError.includes("Sign in to confirm your age") || rawError.includes("age restricted")) {
+            } else if (rawError.includes("age restricted")) {
               userError = "Sorry, this video is age-restricted and cannot be accessed as a guest.";
-            } else if (rawError.includes("Sign in to confirm you're not a bot") || rawError.includes("Sign in to confirm you’re not a bot") || rawError.includes("bot protection")) {
-              userError = "YouTube has blocked this download request due to bot protection. Server cookies are required to download from YouTube.";
+            } else if (rawError.includes("bot protection") || rawError.includes("Sign in to confirm you")) {
+              userError = "YouTube blocked this request due to bot protection. Server cookies are required.";
             } else if (rawError.includes("Private video")) {
               userError = "This video is private and cannot be downloaded.";
-            } else if (rawError.includes("Video unavailable") || rawError.includes("has been removed")) {
+            } else if (rawError.includes("removed") || rawError.includes("unavailable")) {
               userError = "This video is no longer available or has been deleted.";
             } else if (rawError.includes("Unsupported URL")) {
               userError = "This URL is unsupported or does not contain a video.";
-            } else if (rawError.includes("Video #1 is unavailable")) {
-              userError = "Sorry, this link contains only images, and we only support video downloads.";
-            } else if (rawError.includes("This content isn't available to everyone") || rawError.includes("login") || rawError.includes("logged-in")) {
-              userError = "This content is restricted (e.g., private or age-restricted) and cannot be accessed.";
-            } else if (rawError.includes("timed out") || rawError.includes("HTTPSConnection") || rawError.includes("getaddrinfo failed") || rawError.includes("Name or service not known") || rawError.includes("Network is unreachable")) {
-              userError = "The server cannot connect to the internet right now. Please check the connection or try again later.";
+            } else if (rawError.includes("timed out") || rawError.includes("HTTPSConnection") || rawError.includes("Network is unreachable")) {
+              userError = "The server cannot connect. Please check your link or try again later.";
             } else {
-              // Strip prefixes like [twitter] or [youtube]
               userError = rawError.replace(/^\[.*?\]\s*(?:\d+:\s*)?/, "").split(". Use --cookies")[0];
             }
           }
@@ -154,7 +155,6 @@ export const getVideoInfo = (url) =>
       try {
         const info = JSON.parse(output.trim());
         
-        // Block NSFW content based on metadata
         if (isNSFW(info)) {
           logger.warn(`[NSFW Blocked] URL: ${url}, Title: ${info.title}`);
           return reject(new AppError("Sorry, this content violates our policy and cannot be downloaded.", 403));
@@ -165,9 +165,6 @@ export const getVideoInfo = (url) =>
         reject(new AppError("Failed to parse video info", 500));
       }
     });
-
-    // timeout 60s
-    setTimeout(() => { proc.kill(); reject(new Error("Info fetch timed out")); }, 60_000);
   });
 
 /**
@@ -206,7 +203,9 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       "--concurrent-fragments", "4",
       "--newline",
       "--no-warnings",
-      "--socket-timeout", "30",
+      "--no-check-certificate",
+      "--extractor-retries", "1",
+      "--socket-timeout", "15",
       "-o", outTpl,
     ];
 
@@ -229,8 +228,13 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     let title     = id;
     let dlErrOut  = "";
     const proc    = spawn(YTDLP, args);
+    const ttl = setTimeout(() => {
+      proc.kill();
+      reject(new AppError("Download timed out. The video may be too long or the server is busy.", 504));
+    }, 30 * 60_000);
 
     proc.on("error", (err) => {
+      clearTimeout(ttl);
       logger.error(`[yt-dlp download] spawn error: ${err.message}`);
       reject(new AppError(`Failed to start download process. Internal error.`, 500));
     });
@@ -261,14 +265,15 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       logger.warn(`[yt-dlp] ${str.trim()}`);
     });
 
-    proc.on("close", async (code) => {
+    proc.on("close", (code) => {
+      clearTimeout(ttl);
       if (code !== 0) {
         let errMsg = "Download failed. The video might be private, age-restricted, or unsupported.";
         if (dlErrOut) {
           const match = dlErrOut.match(/ERROR:\s*(.+)/i);
           if (match && match[1]) {
              errMsg = match[1].trim().split(". Use --cookies")[0];
-             if (errMsg.includes("Sign in to confirm you're not a bot") || errMsg.includes("Sign in to confirm you’re not a bot")) {
+             if (errMsg.includes("bot protection")) {
                errMsg = "YouTube has blocked this download request due to bot protection. Server cookies are required.";
              }
           }
@@ -279,16 +284,10 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
         return reject(new AppError("Output file not found after download", 500));
 
       try {
-        const { size } = await import("fs").then((m) => m.promises.stat(finalFile));
+        const { size } = fs.statSync(finalFile);
         resolve({ filePath: finalFile, title, fileSize: size });
       } catch {
         resolve({ filePath: finalFile, title, fileSize: 0 });
       }
     });
-
-    // timeout 60 دقائق للفيديوهات الطويلة
-    setTimeout(() => {
-      proc.kill();
-      reject(new Error("Download timed out (60 min)"));
-    }, 60 * 60_000);
   });

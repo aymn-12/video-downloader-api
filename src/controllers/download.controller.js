@@ -9,8 +9,10 @@ import { detectPlatform } from "../utils/detectPlatform.js";
 import { AppError }       from "../utils/AppError.js";
 import { asyncHandler }   from "../utils/asyncHandler.js";
 import { logger }         from "../utils/logger.js";
+import { redis }          from "../config/redis.js";
 
 const isYouTubeUrl = (url) => /youtu\.?be/.test(url);
+const THUMBNAIL_CACHE_TTL = 86400; // 24 hours
 
 
 // POST /api/v1/download/info
@@ -46,58 +48,46 @@ export const fetchInfo = asyncHandler(async (req, res) => {
     info = await getVideoInfo(url);
   }
 
-  const data = {
-    title:     info.title,
-    thumbnail: info.thumbnail,
-    duration:  info.duration,
-    platform:  detectPlatform(url),
-    uploader:  info.uploader,
-    _via_invidious: info._via_invidious || false,
-    formats:   (info.formats || [])
-      .filter((f) => {
-        if (f.vcodec === "none" && f.acodec === "none") return false;
-        const isPlaylist =
-          f.protocol?.includes("m3u8") ||
-          f.protocol?.includes("dash") ||
-          f.url?.includes(".m3u8") ||
-          f.url?.includes(".mpd") ||
-          f.url?.includes("manifest.googlevideo.com") ||
-          f.url?.includes("hls_playlist");
-        return !isPlaylist;
-      })
-      .map((f) => ({
-        formatId: f.format_id,
-        ext:      f.ext,
-        quality:  (f.height ? `${f.height}p` : f.format_note) || "normal",
-        filesize: f.filesize || f.filesize_approx || 0,
-        hasVideo: f.vcodec !== "none",
-        hasAudio: f.acodec !== "none",
-        url:      f.url,
-        requiresMerge: false
-      })),
-  };
+  const TARGET_QUALITIES = [4320, 2160, 1440, 1080, 720, 480, 360, 240, 144];
+  const seenQualities = new Set();
+  const sortedFormats = (info.formats || []).filter((f) => {
+    if (f.vcodec === "none" && f.acodec === "none") return false;
+    if (f.protocol?.includes("m3u8") || f.protocol?.includes("dash")) return false;
+    if (f.url?.includes(".m3u8") || f.url?.includes(".mpd") || f.url?.includes("manifest.googlevideo.com") || f.url?.includes("hls_playlist")) return false;
+    return true;
+  }).sort((a, b) => (b.height || 0) - (a.height || 0));
 
-  // Inject synthetic high-quality combined formats if video-only streams exist
-  if (!info._via_invidious) {
-    const rawFormats = info.formats || [];
-    const bestAudio = rawFormats.filter(f => f.acodec !== "none").sort((a, b) => (b.abr || 0) - (a.abr || 0))[0];
-    if (bestAudio) {
-      const videoOnlyStreams = rawFormats.filter(f => f.vcodec !== "none" && f.acodec === "none");
-      const seenRes = new Set();
-      videoOnlyStreams.sort((a, b) => (b.height || 0) - (a.height || 0)).forEach(videoStream => {
-        const res = videoStream.height ? `${videoStream.height}p` : videoStream.format_note;
-        if (res && !seenRes.has(res) && (videoStream.height >= 360 || !videoStream.height)) {
-          seenRes.add(res);
-          data.formats.push({
-            formatId: `${videoStream.format_id}+${bestAudio.format_id}`,
-            ext: "mp4", quality: res,
-            filesize: (videoStream.filesize || videoStream.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0),
-            hasVideo: true, hasAudio: true, url: "", requiresMerge: true
-          });
-        }
-      });
+  const bestAudio = sortedFormats.find(f => f.vcodec === "none" && f.acodec !== "none") || null;
+
+  const formats = [];
+  for (const f of sortedFormats) {
+    if (f.vcodec !== "none" && f.acodec !== "none") {
+      const h = f.height ? (f.height <= 144 ? 144 : TARGET_QUALITIES.find(q => f.height >= q) || f.height) : 0;
+      const key = `combined_${h}`;
+      if (!seenQualities.has(key)) {
+        seenQualities.add(key);
+        formats.push({ formatId: f.format_id, ext: f.ext || "mp4", quality: h ? `${h}p` : "normal", filesize: f.filesize || f.filesize_approx || 0, hasVideo: true, hasAudio: true, url: f.url, requiresMerge: false });
+      }
+    } else if (f.vcodec !== "none" && f.acodec === "none" && bestAudio) {
+      const h = f.height ? (f.height <= 144 ? 144 : TARGET_QUALITIES.find(q => f.height >= q) || f.height) : 0;
+      const key = `merged_${h}`;
+      if (!seenQualities.has(key) && h >= 360) {
+        seenQualities.add(key);
+        formats.push({ formatId: `${f.format_id}+${bestAudio.format_id}`, ext: "mp4", quality: `${h}p`, filesize: (f.filesize || f.filesize_approx || 0) + (bestAudio.filesize || bestAudio.filesize_approx || 0), hasVideo: true, hasAudio: true, url: "", requiresMerge: true });
+      }
     }
   }
+
+  if (bestAudio || sortedFormats.some(f => f.vcodec === "none" && f.acodec !== "none")) {
+    formats.push({ formatId: "audio-only", ext: "m4a", quality: "Audio Only", filesize: (bestAudio?.filesize || bestAudio?.filesize_approx || 0), hasVideo: false, hasAudio: true, url: bestAudio?.url || "", requiresMerge: false });
+  }
+
+  const data = {
+    title: info.title, thumbnail: info.thumbnail, duration: info.duration,
+    platform: detectPlatform(url), uploader: info.uploader,
+    _via_invidious: info._via_invidious || false,
+    formats,
+  };
 
   setCachedInfo(url, data);
   res.json({ status: "success", cached: false, data });
@@ -125,10 +115,10 @@ export const startDownload = asyncHandler(async (req, res) => {
   });
 
   if (req.user) {
-    await User.findByIdAndUpdate(req.user._id, {
+    User.findByIdAndUpdate(req.user._id, {
       $inc: { downloadCount: 1 },
       lastDownloadAt: new Date(),
-    });
+    }).catch(() => {});
   }
 
   logger.info(`[download] logged direct download for ${req.user ? req.user._id : "guest"} | ${platform}`);
@@ -219,6 +209,7 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
       method: "GET",
       url: url,
       responseType: "stream",
+      timeout: 15000,
       headers,
       validateStatus: (status) => status >= 200 && status < 400,
     });
@@ -425,12 +416,25 @@ export const proxyThumbnail = asyncHandler(async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).send("URL required");
 
+  const cacheKey = `thumb:${Buffer.from(url).toString('base64url').slice(0, 64)}`;
+
+  try {
+    const cached = await redis.getBuffer(cacheKey);
+    if (cached) {
+      res.setHeader("Content-Type", "image/webp");
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("X-Cache", "HIT");
+      return res.send(cached);
+    }
+  } catch {}
+
   try {
     const isInsta = url.includes("instagram.com");
     const response = await axios({
       method: "GET",
       url,
-      responseType: "stream",
+      responseType: "arraybuffer",
+      timeout: 8000,
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         ...(isInsta ? { "Referer": "https://www.instagram.com/" } : {}),
@@ -438,10 +442,13 @@ export const proxyThumbnail = asyncHandler(async (req, res) => {
       }
     });
 
-    if (response.headers["content-type"]) res.setHeader("Content-Type", response.headers["content-type"]);
-    res.setHeader("Cache-Control", "public, max-age=86400"); // 24 hours caching
+    const buffer = Buffer.from(response.data);
+    res.setHeader("Content-Type", response.headers["content-type"] || "image/jpeg");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("X-Cache", "MISS");
+    res.send(buffer);
 
-    response.data.pipe(res);
+    redis.setex(cacheKey, THUMBNAIL_CACHE_TTL, buffer).catch(() => {});
   } catch (err) {
     logger.error(`[thumbnail] Error proxying thumbnail: ${err.message}`);
     res.status(404).send();
