@@ -59,26 +59,40 @@ export const extractYouTubeId = (url) => {
  */
 const fetchFromInvidious = async (videoId) => {
   await loadInstances();
-  const errors = [];
-  for (const instance of INVIDIOUS_INSTANCES) {
+  
+  // Create an array of promises to fetch from all instances concurrently
+  const fetchPromises = INVIDIOUS_INSTANCES.map(async (instance) => {
+    const controller = new AbortController();
+    // 5 seconds timeout is plenty for a fast instance
+    const timer = setTimeout(() => controller.abort(), 5_000);
+    
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6_000);
       const res = await fetch(`${instance}/api/v1/videos/${videoId}?fields=title,author,lengthSeconds,videoThumbnails,adaptiveFormats,formatStreams`, {
         signal: controller.signal,
         headers: { "User-Agent": "Mozilla/5.0" },
       });
       clearTimeout(timer);
-      if (!res.ok) { errors.push(`${instance}: HTTP ${res.status}`); continue; }
+      
+      if (!res.ok) throw new Error(`${instance}: HTTP ${res.status}`);
       const data = await res.json();
-      if (data.error) { errors.push(`${instance}: ${data.error}`); continue; }
-      logger.info(`[invidious] Successfully fetched from ${instance}`);
-      return { data, instance };
+      if (data.error) throw new Error(`${instance}: ${data.error}`);
+      
+      return { data, instance }; // The first one to succeed resolves the Promise.any
     } catch (err) {
-      errors.push(`${instance}: ${err.message}`);
+      clearTimeout(timer);
+      throw new Error(`${instance}: ${err.message}`);
     }
+  });
+
+  try {
+    // Return the FIRST successful response
+    const result = await Promise.any(fetchPromises);
+    logger.info(`[invidious] Successfully fetched from ${result.instance}`);
+    return result;
+  } catch (aggregateErr) {
+    // If ALL instances fail, aggregateErr.errors contains the rejection reasons
+    throw new Error(`All Invidious instances failed:\n${aggregateErr.errors.map(e => e.message).join("\n")}`);
   }
-  throw new Error(`All Invidious instances failed:\n${errors.join("\n")}`);
 };
 
 /**
