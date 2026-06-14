@@ -423,7 +423,9 @@ export const proxyThumbnail = asyncHandler(async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).send("URL required");
 
-  const cacheKey = `thumb:${Buffer.from(url).toString('base64url').slice(0, 64)}`;
+  const crypto = require('crypto');
+  const urlHash = crypto.createHash('sha256').update(url).digest('hex');
+  const cacheKey = `thumb:${urlHash}`;
 
   try {
     const cached = await redis.getBuffer(cacheKey);
