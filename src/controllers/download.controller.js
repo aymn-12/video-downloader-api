@@ -402,12 +402,18 @@ export const downloadTaskFile = asyncHandler(async (req, res, next) => {
   stream.pipe(res);
 
   stream.on("close", () => {
-    fs.unlink(task.filePath, () => {});
-    global.downloadTasks.delete(taskId);
+    // DO NOT delete immediately, as Download Managers (IDM) use multiple connections and close the first one.
+    // We will schedule deletion after 15 minutes to allow all parallel downloads to finish.
+    const TTL = Number(process.env.FILE_TTL_MINUTES || 15) * 60 * 1000;
+    scheduleDelete(task.filePath, TTL);
+    
+    // Also remove from memory after 15 minutes
+    setTimeout(() => {
+      global.downloadTasks.delete(taskId);
+    }, TTL);
   });
   stream.on("error", () => {
-    fs.unlink(task.filePath, () => {});
-    global.downloadTasks.delete(taskId);
+    // Keep it for IDM to retry, it will be cleaned up by the timeout anyway.
   });
 });
 
