@@ -10,6 +10,7 @@ import { AppError }       from "../utils/AppError.js";
 import { asyncHandler }   from "../utils/asyncHandler.js";
 import { logger }         from "../utils/logger.js";
 import { redis }          from "../config/redis.js";
+import { scheduleDelete } from "../services/downloader/cleanup.service.js";
 
 const isYouTubeUrl = (url) => /youtu\.?be/.test(url);
 const THUMBNAIL_CACHE_TTL = 86400; // 24 hours
