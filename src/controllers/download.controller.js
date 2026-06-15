@@ -200,8 +200,15 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
   // ── requiresMerge === true: pipe the stream through the server ──
   try {
     const headers = {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      "Accept": "*/*"
     };
+    if (url.includes("instagram.com") || url.includes("cdninstagram.com")) {
+      headers["Referer"] = "https://www.instagram.com/";
+    } else if (url.includes("tiktok.com") || url.includes("tiktokcdn.com")) {
+      headers["Referer"] = "https://www.tiktok.com/";
+    }
+    
     if (req.headers.range) {
       headers["Range"] = req.headers.range;
     }
@@ -210,7 +217,7 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
       method: "GET",
       url: url,
       responseType: "stream",
-      timeout: 15000,
+      timeout: 20000,
       headers,
       validateStatus: (status) => status >= 200 && status < 400,
     });
@@ -228,7 +235,11 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
     response.data.pipe(res);
   } catch (err) {
     logger.error(`[proxy] Error proxying file: ${err.message}`);
-    if (!res.headersSent) res.status(500).json({ message: "Failed to download file" });
+    // If proxy fails due to 403 or timeout, fallback by redirecting the user directly to the URL!
+    // This ensures they at least get the video (it will play in browser, they can save it) instead of a JSON error.
+    if (!res.headersSent) {
+      return res.redirect(url);
+    }
   }
 });
 
