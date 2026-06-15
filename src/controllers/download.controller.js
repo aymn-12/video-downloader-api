@@ -149,21 +149,15 @@ export const streamFile = asyncHandler(async (req, res, next) => {
   if (!fs.existsSync(record.filePath))
     return next(new AppError("File expired or deleted", 410));
 
-  const filename = `${record.title || record._id}.${record.format}`;
-  res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);
-  res.setHeader("Content-Type",        record.format === "mp3" ? "audio/mpeg" : "video/mp4");
-  if (record.fileSize)
-    res.setHeader("Content-Length", record.fileSize);
+  const titleStr = record.title || record._id;
+  const filename = `${String(titleStr).replace(/[\\/:*?"<>|]/g, "").trim() || "video"}.${record.format}`;
 
-  const stream = fs.createReadStream(record.filePath);
-  stream.pipe(res);
-  stream.on("close", () => {
+  res.download(record.filePath, filename, (err) => {
+    if (err && !res.headersSent) {
+      // Ignore abort errors
+    }
     const TTL = Number(process.env.FILE_TTL_MINUTES || 15) * 60 * 1000;
     scheduleDelete(record.filePath, TTL);
-  });
-  stream.on("error", (err) => {
-    logger.error("[stream] error:", err.message);
-    if (!res.headersSent) res.status(500).json({ message: "Stream error" });
   });
 });
 
@@ -405,27 +399,21 @@ export const downloadTaskFile = asyncHandler(async (req, res, next) => {
   if (task.status !== "done") return next(new AppError("File not ready yet", 400));
   if (!task.filePath || !fs.existsSync(task.filePath)) return next(new AppError("File expired or deleted", 410));
 
-  const safeTitle = encodeURIComponent(task.title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
-  res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.mp4"`);
-  res.setHeader("Content-Type", "video/mp4");
-  if (task.fileSize) res.setHeader("Content-Length", task.fileSize);
+  const titleStr = task.title || "video";
+  const safeTitle = encodeURIComponent(String(titleStr).replace(/[\\/:*?"<>|]/g, "").trim() || "video");
 
-  const stream = fs.createReadStream(task.filePath);
-  stream.pipe(res);
-
-  stream.on("close", () => {
-    // DO NOT delete immediately, as Download Managers (IDM) use multiple connections and close the first one.
-    // We will schedule deletion after 15 minutes to allow all parallel downloads to finish.
+  // Use res.download to automatically handle Range headers, 206 Partial Content, and IDM compatibility
+  res.download(task.filePath, `${safeTitle}.mp4`, (err) => {
+    if (err && !res.headersSent) {
+      // Ignore abort errors
+    }
+    // Schedule deletion after 15 minutes to allow all parallel IDM connections to finish.
     const TTL = Number(process.env.FILE_TTL_MINUTES || 15) * 60 * 1000;
     scheduleDelete(task.filePath, TTL);
     
-    // Also remove from memory after 15 minutes
     setTimeout(() => {
       global.downloadTasks.delete(taskId);
     }, TTL);
-  });
-  stream.on("error", () => {
-    // Keep it for IDM to retry, it will be cleaned up by the timeout anyway.
   });
 });
 
