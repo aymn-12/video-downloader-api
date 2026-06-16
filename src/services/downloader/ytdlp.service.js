@@ -48,14 +48,14 @@ const buildYtArgs = async () => {
   if (tokens?.poToken && tokens?.visitorData) {
     args.push(
       "--extractor-args",
-      `youtube:player_client=web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`
+      `youtube:player_client=ios,web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`
     );
   } else if (!hasOAuthToken()) {
     // Fallback if no OAuth and no remote token
-    logger.warn('[yt-dlp] No OAuth token or remote PO token available, falling back to android_vr client');
+    logger.warn('[yt-dlp] No OAuth token or remote PO token available, falling back to ios client');
     args.push(
       "--extractor-args",
-      "youtube:player_client=android_vr,mweb,web_embedded"
+      "youtube:player_client=ios,web_embedded"
     );
   }
 
