@@ -19,7 +19,7 @@ exec("yt-dlp -U", { timeout: 60_000 }, (err) => {
     });
   } else {
     logger.warn(`[startup] yt-dlp self-update failed, trying pip3 --no-cache-dir: ${err.message}`);
-    exec("pip3 install -U yt-dlp yt-dlp-youtube-oauth2 curl-cffi --break-system-packages --no-cache-dir", { timeout: 120_000 }, (pipErr) => {
+    exec("pip3 uninstall -y yt-dlp-youtube-oauth2 --break-system-packages; pip3 install -U yt-dlp curl-cffi --break-system-packages --no-cache-dir", { timeout: 120_000 }, (pipErr) => {
       if (!pipErr) {
         exec("yt-dlp --version", (err, stdout) => {
           if (!err) logger.info(`[startup] yt-dlp pip-updated to: ${stdout.trim()}`);

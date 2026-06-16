@@ -40,20 +40,15 @@ const buildYtArgs = async () => {
     "--socket-timeout", "15",
   ];
 
-  if (hasOAuthToken()) {
-    // OAuth2: tells yt-dlp to use the saved token — zero runtime overhead
-    args.push("--username", "oauth2", "--password", "");
-  }
-
   const tokens = await fetchRemotePoToken();
   if (tokens?.poToken && tokens?.visitorData) {
     args.push(
       "--extractor-args",
       `youtube:player_client=ios,web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`
     );
-  } else if (!hasOAuthToken()) {
-    // Fallback if no OAuth and no remote token
-    logger.warn('[yt-dlp] No OAuth token or remote PO token available, falling back to ios client');
+  } else {
+    // Fallback if no remote token
+    logger.warn('[yt-dlp] No remote PO token available, falling back to ios client');
     args.push(
       "--extractor-args",
       "youtube:player_client=ios,web_embedded"
