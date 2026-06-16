@@ -35,6 +35,7 @@ const buildYtArgs = async () => {
   const args = [
     "--extractor-args",
     "youtube:player_client=web,web_embedded",
+    "--impersonate",
     "--no-warnings",
     "--socket-timeout", "15",
   ];
