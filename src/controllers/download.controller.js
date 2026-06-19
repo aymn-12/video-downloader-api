@@ -53,8 +53,7 @@ export const fetchInfo = asyncHandler(async (req, res) => {
   const seenQualities = new Set();
   const sortedFormats = (info.formats || []).filter((f) => {
     if (f.vcodec === "none" && f.acodec === "none") return false;
-    if (f.protocol?.includes("m3u8") || f.protocol?.includes("dash")) return false;
-    if (f.url?.includes(".m3u8") || f.url?.includes(".mpd") || f.url?.includes("manifest.googlevideo.com") || f.url?.includes("hls_playlist")) return false;
+    // Allow m3u8/dash to be processed by the backend
     return true;
   }).sort((a, b) => (b.height || 0) - (a.height || 0));
 
@@ -67,7 +66,8 @@ export const fetchInfo = asyncHandler(async (req, res) => {
       const key = `combined_${h}`;
       if (!seenQualities.has(key)) {
         seenQualities.add(key);
-        formats.push({ formatId: f.format_id, ext: f.ext || "mp4", quality: h ? `${h}p` : "normal", filesize: f.filesize || f.filesize_approx || 0, hasVideo: true, hasAudio: true, url: f.url, requiresMerge: false });
+        const isStream = f.protocol?.includes("m3u8") || f.protocol?.includes("dash") || f.url?.includes(".m3u8") || f.url?.includes(".mpd");
+        formats.push({ formatId: f.format_id, ext: "mp4", quality: h ? `${h}p` : "normal", filesize: f.filesize || f.filesize_approx || 0, hasVideo: true, hasAudio: true, url: isStream ? "" : f.url, requiresMerge: isStream });
       }
     } else if (f.vcodec !== "none" && f.acodec === "none" && bestAudio) {
       const h = f.height ? (f.height <= 144 ? 144 : TARGET_QUALITIES.find(q => f.height >= q) || f.height) : 0;
