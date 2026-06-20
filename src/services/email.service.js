@@ -27,25 +27,25 @@ export const sendEmail = async ({ to, subject, html }) => {
 };
 
 export const verifyEmailTemplate = (otp) => ({
-  subject: "تحقق من بريدك الإلكتروني",
+  subject: "Verify your email",
   html: `
     <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;border:1px solid #eee;border-radius:8px">
-      <h2 style="color:#111">تحقق من بريدك الإلكتروني</h2>
-      <p>رمز التحقق الخاص بك:</p>
+      <h2 style="color:#111">Verify your email</h2>
+      <p>Your verification code:</p>
       <div style="font-size:32px;font-weight:bold;letter-spacing:8px;color:#2563eb;margin:24px 0">${otp}</div>
-      <p style="color:#666;font-size:13px">صالح لمدة 10 دقائق. لا تشاركه مع أحد.</p>
+      <p style="color:#666;font-size:13px">Valid for 10 minutes. Do not share with anyone.</p>
     </div>
   `,
 });
 
 export const resetPasswordTemplate = (otp) => ({
-  subject: "إعادة تعيين كلمة المرور",
+  subject: "Reset your password",
   html: `
     <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;border:1px solid #eee;border-radius:8px">
-      <h2 style="color:#111">إعادة تعيين كلمة المرور</h2>
-      <p>رمز التحقق لإعادة تعيين كلمة المرور:</p>
+      <h2 style="color:#111">Reset your password</h2>
+      <p>Your password reset verification code:</p>
       <div style="font-size:32px;font-weight:bold;letter-spacing:8px;color:#dc2626;margin:24px 0">${otp}</div>
-      <p style="color:#666;font-size:13px">صالح لمدة 10 دقائق. إذا لم تطلب هذا، تجاهل الرسالة.</p>
+      <p style="color:#666;font-size:13px">Valid for 10 minutes. If you did not request this, ignore this email.</p>
     </div>
   `,
 });

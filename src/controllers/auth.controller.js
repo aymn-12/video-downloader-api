@@ -42,7 +42,7 @@ export const register = asyncHandler(async (req, res, next) => {
 
   const userExists = await User.findOne({ email });
   if (userExists)
-    return next(new AppError("هذا البريد الإلكتروني مسجل مسبقاً", 409));
+    return next(new AppError("Email already registered", 409));
 
   const name         = reqName || "VD-" + Math.floor(100000 + Math.random() * 900000);
   const hashedPass   = await bcrypt.hash(password, 12);
@@ -60,7 +60,7 @@ export const register = asyncHandler(async (req, res, next) => {
 
   res.status(201).json({
     success: true,
-    message: "تم إنشاء الحساب بنجاح.",
+    message: "Account created successfully.",
     token: accessToken,
     csrfToken,
     data: { _id: user._id, name: user.name, email: user.email, role: user.role },
@@ -73,18 +73,19 @@ export const verifyEmail = asyncHandler(async (req, res, next) => {
   const pending = await PendingUser.findOne({ email });
 
   if (!pending)
-    return next(new AppError("طلب التحقق منتهي الصلاحية أو غير موجود", 404));
+  if (!pending)
+    return next(new AppError("Verification request expired or not found", 404));
   if (isOTPExpired(pending.otpExpires))
-    return next(new AppError("رمز التحقق منتهي الصلاحية", 400));
+    return next(new AppError("Verification code expired", 400));
 
   if (hashOTP(otp) !== pending.otp) {
     pending.attempts += 1;
     if (pending.attempts >= 5) {
       await PendingUser.deleteOne({ email });
-      return next(new AppError("محاولات كثيرة. يرجى التسجيل من جديد.", 400));
+      return next(new AppError("Too many attempts. Please register again.", 400));
     }
     await pending.save();
-    return next(new AppError(`رمز التحقق غير صحيح. المحاولات المتبقية: ${5 - pending.attempts}`, 400));
+    return next(new AppError(`Invalid verification code. Remaining attempts: ${5 - pending.attempts}`, 400));
   }
 
   const user = await User.create({
@@ -101,7 +102,7 @@ export const verifyEmail = asyncHandler(async (req, res, next) => {
 
   res.status(201).json({
     success: true,
-    message: "تم التحقق من البريد الإلكتروني بنجاح.",
+    message: "Email verified successfully.",
     token: accessToken,
     csrfToken,
     data: { _id: user._id, name: user.name, email: user.email, role: user.role },
@@ -114,7 +115,7 @@ export const resendOTP = asyncHandler(async (req, res, next) => {
   const pending = await PendingUser.findOne({ email });
 
   if (!pending)
-    return next(new AppError("طلب التحقق غير موجود", 404));
+    return next(new AppError("Verification request not found", 404));
 
   const otp          = generateOTP();
   pending.otp        = hashOTP(otp);
@@ -123,7 +124,7 @@ export const resendOTP = asyncHandler(async (req, res, next) => {
   await pending.save();
 
   await sendEmail({ to: email, ...verifyEmailTemplate(otp) });
-  res.json({ success: true, message: "تم إعادة إرسال رمز التحقق." });
+  res.json({ success: true, message: "Verification code resent." });
 });
 
 // ── POST /api/v1/auth/login ────────────────────────────────
@@ -134,19 +135,19 @@ export const login = asyncHandler(async (req, res, next) => {
   if (!user) {
     const pending = await PendingUser.findOne({ email });
     if (pending && (await bcrypt.compare(password, pending.password))) {
-      return next(new AppError("يرجى التحقق من بريدك الإلكتروني أولاً", 403));
+      return next(new AppError("Please verify your email first", 403));
     }
     logger.warn("[auth] failed login", { email });
-    return next(new AppError("البريد الإلكتروني أو كلمة المرور غير صحيحة", 401));
+    return next(new AppError("Invalid email or password", 401));
   }
 
   if (!(await bcrypt.compare(password, user.password))) {
     logger.warn("[auth] failed login", { email });
-    return next(new AppError("البريد الإلكتروني أو كلمة المرور غير صحيحة", 401));
+    return next(new AppError("Invalid email or password", 401));
   }
 
   if (!user.isVerified)
-    return next(new AppError("يرجى التحقق من بريدك الإلكتروني أولاً", 403));
+    return next(new AppError("Please verify your email first", 403));
 
   const { csrfToken, accessToken } = await attachCookies(req, res, user);
 
@@ -154,7 +155,7 @@ export const login = asyncHandler(async (req, res, next) => {
 
   res.json({
     success: true,
-    message: "تم تسجيل الدخول بنجاح.",
+    message: "Logged in successfully.",
     token: accessToken,
     csrfToken,
     data: { _id: user._id, name: user.name, email: user.email, role: user.role },
@@ -164,10 +165,10 @@ export const login = asyncHandler(async (req, res, next) => {
 // ── POST /api/v1/auth/refresh-token ───────────────────────
 export const refreshToken = asyncHandler(async (req, res, next) => {
   const token = req.cookies?.refreshToken;
-  if (!token) return next(new AppError("لا يوجد refresh token", 401));
+  if (!token) return next(new AppError("Refresh token missing", 401));
 
   const user = await User.findOne({ refreshToken: hashOTP(token) }).select("+refreshToken");
-  if (!user) return next(new AppError("جلسة غير صالحة", 401));
+  if (!user) return next(new AppError("Invalid session", 401));
 
   const { csrfToken, accessToken } = await attachCookies(req, res, user);
   res.json({ success: true, token: accessToken, csrfToken });
@@ -179,7 +180,7 @@ export const forgotPassword = asyncHandler(async (req, res) => {
   const user = await User.findOne({ email });
 
   // دائماً نرد بنفس الرسالة (منع user enumeration)
-  const msg = "إذا كان هذا البريد موجوداً لدينا، فقد أرسلنا الرمز إليه.";
+  const msg = "If this email exists in our system, we have sent a code to it.";
   if (!user) return res.json({ success: true, message: msg });
 
   const otp = generateOTP();
@@ -198,11 +199,11 @@ export const resetPassword = asyncHandler(async (req, res, next) => {
   const { email, otp, newPassword } = req.body;
   const user = await User.findOne({ email }).select("+resetOtp +resetOtpExpires");
 
-  if (!user) return next(new AppError("المستخدم غير موجود", 404));
+  if (!user) return next(new AppError("User not found", 404));
   if (isOTPExpired(user.resetOtpExpires)) {
     user.resetOtp = user.resetOtpExpires = undefined;
     await user.save({ validateBeforeSave: false });
-    return next(new AppError("رمز التحقق منتهي الصلاحية", 400));
+    return next(new AppError("Verification code expired", 400));
   }
 
   if (hashOTP(otp) !== user.resetOtp) {
@@ -211,10 +212,10 @@ export const resetPassword = asyncHandler(async (req, res, next) => {
       user.resetOtp = user.resetOtpExpires = undefined;
       user.attempts = 0;
       await user.save({ validateBeforeSave: false });
-      return next(new AppError("محاولات كثيرة. يرجى طلب رمز جديد.", 400));
+      return next(new AppError("Too many attempts. Please request a new code.", 400));
     }
     await user.save({ validateBeforeSave: false });
-    return next(new AppError(`رمز التحقق غير صحيح. المحاولات المتبقية: ${5 - user.attempts}`, 400));
+    return next(new AppError(`Invalid verification code. Remaining attempts: ${5 - user.attempts}`, 400));
   }
 
   user.password        = await bcrypt.hash(newPassword, 12);
@@ -224,7 +225,7 @@ export const resetPassword = asyncHandler(async (req, res, next) => {
   await user.save({ validateBeforeSave: false });
 
   logger.info("[auth] password reset", { email });
-  res.json({ success: true, message: "تم تغيير كلمة المرور بنجاح." });
+  res.json({ success: true, message: "Password changed successfully." });
 });
 
 // ── GET /api/v1/auth/me ────────────────────────────────────

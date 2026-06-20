@@ -9,13 +9,13 @@ export const protect = asyncHandler(async (req, _res, next) => {
     req.cookies?.accessToken ||
     req.headers.authorization?.split(" ")[1];
 
-  if (!token) return next(new AppError("يرجى تسجيل الدخول أولاً", 401));
+  if (!token) return next(new AppError("Please log in first", 401));
 
   const decoded = jwt.verify(token, process.env.JWT_SECRET);
   const user    = await User.findById(decoded.id).lean();
 
-  if (!user)          return next(new AppError("المستخدم غير موجود", 401));
-  if (!user.isVerified) return next(new AppError("يرجى التحقق من البريد الإلكتروني", 403));
+  if (!user)          return next(new AppError("User not found", 401));
+  if (!user.isVerified) return next(new AppError("Please verify your email", 403));
 
   req.user = user;
   next();

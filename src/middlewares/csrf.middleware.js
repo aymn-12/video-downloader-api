@@ -8,7 +8,7 @@ export const csrfMiddleware = (req, res, next) => {
 
   if (!tokenFromCookie) {
     logger.warn("[csrf] missing cookie", { ip: req.ip, path: req.path });
-    return res.status(403).json({ success: false, message: "رمز الحماية مفقود. يرجى تسجيل الدخول مجدداً." });
+    return res.status(403).json({ success: false, message: "CSRF token missing. Please log in again." });
   }
 
   const cookieBuf = Buffer.from(tokenFromCookie || "", "utf8");
@@ -20,7 +20,7 @@ export const csrfMiddleware = (req, res, next) => {
 
   if (!isValid) {
     logger.warn("[csrf] token mismatch", { ip: req.ip, path: req.path });
-    return res.status(403).json({ success: false, message: "رمز الحماية غير صحيح." });
+    return res.status(403).json({ success: false, message: "Invalid CSRF token." });
   }
 
   next();
