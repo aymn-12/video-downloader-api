@@ -33,7 +33,7 @@ const router = Router();
  */
 // معلومات الفيديو — لا يحتاج auth (للمعاينة)
 router.post("/info",
-  speedLimiter, blockSSRF, infoRules, validate,
+  blockSSRF, infoRules, validate,
   fetchInfo
 );
 
