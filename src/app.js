@@ -49,8 +49,13 @@ app.use(compression({
 }));
 
 // ── CORS ────────────────────────────────────────────────────
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000").split(",");
+allowedOrigins.push("https://snaptio.vercel.app"); // Explicitly allow new domain
 app.use(cors({
-  origin: "*",
+  origin: (origin, cb) => {
+    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+    cb(new Error("Not allowed by CORS"));
+  },
   credentials: true,
 }));
 
@@ -70,7 +75,7 @@ app.use(morgan("combined", {
 }));
 
 // ── Global rate limiter ─────────────────────────────────────
-// app.use(globalLimiter); // Disabled for Load Test
+app.use(globalLimiter);
 
 // ── Trust proxy (لو خلف Nginx/Reverse proxy) ───────────────
 app.set("trust proxy", 1);
