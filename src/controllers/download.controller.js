@@ -11,6 +11,17 @@ import { asyncHandler }   from "../utils/asyncHandler.js";
 import { logger }         from "../utils/logger.js";
 import { redis }          from "../config/redis.js";
 import { scheduleDelete } from "../services/downloader/cleanup.service.js";
+import contentDisposition from "content-disposition";
+
+const makeContentDisposition = (rawTitle, ext = "mp4") => {
+  const cleanExt = (ext || "mp4").replace(/^\./, "");
+  const cleanTitle = String(rawTitle || "video")
+    .replace(/[\\/:*?"<>|\r\n\t]/g, "")
+    .trim()
+    .slice(0, 150) || "video";
+  const asciiFallback = (cleanTitle.replace(/[^\x20-\x7E]/g, "").trim() || "video") + `.${cleanExt}`;
+  return contentDisposition(`${cleanTitle}.${cleanExt}`, { type: "attachment", fallback: asciiFallback });
+};
 
 const isYouTubeUrl = (url) => /youtu\.?be/.test(url);
 const THUMBNAIL_CACHE_TTL = 86400; // 24 hours
@@ -20,7 +31,7 @@ const THUMBNAIL_CACHE_TTL = 86400; // 24 hours
 export const fetchInfo = asyncHandler(async (req, res) => {
   const { url } = req.body;
 
-  // ── 1. Try Redis cache (bypass for YouTube as format URLs expire fast) ──
+  // â”€â”€ 1. Try Redis cache (bypass for YouTube as format URLs expire fast) â”€â”€
   let cached = null;
   if (!isYouTubeUrl(url)) {
     cached = await getCachedInfo(url);
@@ -29,11 +40,11 @@ export const fetchInfo = asyncHandler(async (req, res) => {
     }
   }
 
-  // ── 2. YouTube → use Invidious (bypasses datacenter IP block) ────
+  // â”€â”€ 2. YouTube â†’ use Invidious (bypasses datacenter IP block) â”€â”€â”€â”€
   let info;
   if (isYouTubeUrl(url)) {
     try {
-      logger.info(`[fetchInfo] YouTube URL detected — using Invidious`);
+      logger.info(`[fetchInfo] YouTube URL detected â€” using Invidious`);
       info = await getYouTubeInfoViaInvidious(url);
     } catch (invErr) {
       logger.warn(`[fetchInfo] Invidious failed (${invErr.message}), falling back to yt-dlp`);
@@ -95,7 +106,7 @@ export const fetchInfo = asyncHandler(async (req, res) => {
 });
 
 
-// POST /api/v1/download/start  — logs to history, returns immediately
+// POST /api/v1/download/start  â€” logs to history, returns immediately
 export const startDownload = asyncHandler(async (req, res) => {
   const { url, quality = "best", format = "mp4", fileSize, title, thumbnail, platform: plat, duration } = req.body;
   const platform = plat || detectPlatform(url);
@@ -110,7 +121,7 @@ export const startDownload = asyncHandler(async (req, res) => {
     quality,
     format,
     fileSize,
-    status:    "done",           // direct download — always "done" from server's perspective
+    status:    "done",           // direct download â€” always "done" from server's perspective
     ip:        req.ip,
     userAgent: req.headers["user-agent"],
   });
@@ -137,7 +148,7 @@ export const getDownloadStatus = asyncHandler(async (req, res, next) => {
   res.json({ status: "success", data: record });
 });
 
-// GET /api/v1/download/file/:downloadId  (stream الملف للمستخدم)
+// GET /api/v1/download/file/:downloadId  (stream Ø§Ù„Ù…Ù„Ù Ù„Ù„Ù…Ø³ØªØ®Ø¯Ù…)
 export const streamFile = asyncHandler(async (req, res, next) => {
   const record = await Download.findOne({
     _id:  req.params.downloadId,
@@ -150,9 +161,10 @@ export const streamFile = asyncHandler(async (req, res, next) => {
     return next(new AppError("File expired or deleted", 410));
 
   const titleStr = record.title || record._id;
-  const filename = `${String(titleStr).replace(/[\\/:*?"<>|]/g, "").trim() || "video"}.${record.format}`;
+  const ext = record.format || "mp4";
 
-  res.download(record.filePath, filename, (err) => {
+  res.setHeader("Content-Disposition", makeContentDisposition(titleStr, ext));
+  res.sendFile(path.resolve(record.filePath), (err) => {
     if (err && !res.headersSent) {
       // Ignore abort errors
     }
@@ -186,12 +198,12 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
 
   if (!url) return next(new AppError("Direct URL is required", 400));
 
-  // ── If the format does NOT require merging, redirect the browser directly ──
+  // â”€â”€ If the format does NOT require merging, redirect the browser directly â”€â”€
   if (!requiresMerge) {
     return res.json({ redirect: true, url });
   }
 
-  // ── requiresMerge === true: pipe the stream through the server ──
+  // â”€â”€ requiresMerge === true: pipe the stream through the server â”€â”€
   try {
     const headers = {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -216,10 +228,8 @@ export const proxyDownload = asyncHandler(async (req, res, next) => {
       validateStatus: (status) => status >= 200 && status < 400,
     });
 
-    const safeTitle = encodeURIComponent(title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
-
     res.status(response.status);
-    res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.${ext}"`);
+    res.setHeader("Content-Disposition", makeContentDisposition(title, ext));
     res.setHeader("Accept-Ranges", "bytes");
 
     ["content-type", "content-length", "content-range"].forEach(h => {
@@ -261,7 +271,8 @@ export const processDownload = asyncHandler(async (req, res, next) => {
         if (workerInfo && workerInfo.formats && workerInfo.formats.length > 0) {
           return res.redirect(workerInfo.formats[0].url);
         }
-        throw err;
+        logger.info(`[process] Falling back to local yt-dlp download`);
+        result = await downloadVideo(url, { formatId: formatId || quality });
       }
     } else {
       // For other platforms, download on server via yt-dlp
@@ -272,8 +283,7 @@ export const processDownload = asyncHandler(async (req, res, next) => {
       return next(new AppError("Failed to process video on server", 500));
     }
 
-    const safeTitle = encodeURIComponent(title.replace(/[\\/:*?"<>|]/g, "").trim() || "video");
-    res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.mp4"`);
+    res.setHeader("Content-Disposition", makeContentDisposition(title, "mp4"));
     res.setHeader("Content-Type", "video/mp4");
     if (result.fileSize) res.setHeader("Content-Length", result.fileSize);
 
@@ -304,36 +314,7 @@ export const processAsyncDownload = asyncHandler(async (req, res, next) => {
 
   res.status(202).json({ status: "success", taskId });
 
-  // Process asynchronously
-  if (isYouTubeUrl(url)) {
-    // For YouTube, just get the URL via Invidious without downloading to server
-    getYouTubeDownloadUrl(url, { quality: quality || formatId })
-      .then(result => {
-        const task = global.downloadTasks.get(taskId);
-        if (task && result && result.streamUrl) {
-          task.status = "done";
-          // We pass the streamUrl as filePath so the frontend can redirect to it
-          task.filePath = result.streamUrl;
-          task.fileSize = result.filesize;
-          task.isDirectUrl = true; // Signal frontend to redirect instead of download from server
-        }
-      })
-      .catch(async err => {
-        logger.warn(`[processAsync] Invidious failed, trying extraction worker`);
-        const workerInfo = await tryExtractionWorker(url, quality || formatId);
-        const task = global.downloadTasks.get(taskId);
-        if (task && workerInfo && workerInfo.formats && workerInfo.formats.length > 0) {
-          task.status = "done";
-          task.filePath = workerInfo.formats[0].url;
-          task.fileSize = workerInfo.formats[0].filesize || 0;
-          task.isDirectUrl = true;
-        } else if (task) {
-          task.status = "error";
-          task.error = err.message;
-        }
-      });
-  } else {
-    // Other platforms: download via yt-dlp to server
+  const runLocalDownload = () => {
     downloadVideo(url, { formatId, quality }, (pct, eta, speed) => {
       const task = global.downloadTasks.get(taskId);
       if (task) {
@@ -374,6 +355,41 @@ export const processAsyncDownload = asyncHandler(async (req, res, next) => {
       }
       logger.error(`[processAsync] Error: ${err.message}`);
     });
+  };
+
+  // Process asynchronously
+  if (isYouTubeUrl(url)) {
+    // For YouTube, first try Invidious for fast direct URL
+    getYouTubeDownloadUrl(url, { quality: quality || formatId })
+      .then(result => {
+        const task = global.downloadTasks.get(taskId);
+        if (task && result && result.streamUrl) {
+          task.status = "done";
+          task.filePath = result.streamUrl;
+          task.fileSize = result.filesize;
+          task.isDirectUrl = true;
+        } else {
+          runLocalDownload();
+        }
+      })
+      .catch(async () => {
+        logger.warn(`[processAsync] Invidious failed, checking extraction worker`);
+        try {
+          const workerInfo = await tryExtractionWorker(url, quality || formatId);
+          const task = global.downloadTasks.get(taskId);
+          if (task && workerInfo && workerInfo.formats && workerInfo.formats.length > 0) {
+            task.status = "done";
+            task.filePath = workerInfo.formats[0].url;
+            task.fileSize = workerInfo.formats[0].filesize || 0;
+            task.isDirectUrl = true;
+            return;
+          }
+        } catch {}
+        logger.info(`[processAsync] Falling back to local yt-dlp download`);
+        runLocalDownload();
+      });
+  } else {
+    runLocalDownload();
   }
 });
 
@@ -386,7 +402,9 @@ export const getTaskProgress = asyncHandler(async (req, res, next) => {
     percent: task.percent,
     speed: task.speed,
     eta: task.eta,
-    error: task.error
+    error: task.error,
+    isDirectUrl: task.isDirectUrl || false,
+    filePath: task.filePath || ""
   }});
 });
 
@@ -400,14 +418,13 @@ export const downloadTaskFile = asyncHandler(async (req, res, next) => {
   if (!task.filePath || !fs.existsSync(task.filePath)) return next(new AppError("File expired or deleted", 410));
 
   const titleStr = task.title || "video";
-  const safeTitle = encodeURIComponent(String(titleStr).replace(/[\\/:*?"<>|]/g, "").trim() || "video");
+  const ext = path.extname(task.filePath).replace(".", "") || "mp4";
 
-  // Use res.download to automatically handle Range headers, 206 Partial Content, and IDM compatibility
-  res.download(task.filePath, `${safeTitle}.mp4`, (err) => {
+  res.setHeader("Content-Disposition", makeContentDisposition(titleStr, ext));
+  res.sendFile(path.resolve(task.filePath), (err) => {
     if (err && !res.headersSent) {
       // Ignore abort errors
     }
-    // Schedule deletion after 15 minutes to allow all parallel IDM connections to finish.
     const TTL = Number(process.env.FILE_TTL_MINUTES || 15) * 60 * 1000;
     scheduleDelete(task.filePath, TTL);
     

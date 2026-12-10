@@ -50,6 +50,10 @@
   "scripts": {
     "dev": "bun --watch src/server.js",
     "start": "bun index.ts",
-    "worker": "bun src/scripts/worker.js"
+    "worker": "bun src/scripts/worker.js",
+    "dev:node": "node --watch src/server.js",
+    "start:node": "node start.js",
+    "server:node": "node src/server.js",
+    "worker:node": "node src/scripts/worker.js"
   }
 }

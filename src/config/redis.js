@@ -17,3 +17,5 @@ export const redis = process.env.REDIS_URL
 
 redis.on("connect",  () => logger.info("Redis connected"));
 redis.on("error",    (err) => logger.error("Redis error:", err.message));
+
+redis.connect().catch((err) => logger.warn(`[Redis] Connect warning: ${err.message}`));

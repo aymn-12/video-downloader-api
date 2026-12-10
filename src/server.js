@@ -1,33 +1,36 @@
 import "dotenv/config";
 import http          from "http";
 import fs            from "fs";
-import { execSync }  from "child_process";
+import { exec }      from "child_process";
 import app           from "./app.js";
 import { initWS }    from "./services/ws/ws.server.js";
 import { logger }    from "./utils/logger.js";
 import { setupOAuthToken } from './utils/setupOAuth.js';
-setupOAuthToken();
 
-import { exec }  from "child_process";
+setupOAuthToken();
 
 // ── Update yt-dlp to latest version in background ───────────────────────────
 logger.info("[startup] Starting yt-dlp update in background...");
-exec("yt-dlp -U", { timeout: 60_000 }, (err) => {
+const ytdlpCmd = process.env.YTDLP_PATH || "yt-dlp";
+
+exec(`${ytdlpCmd} -U`, { timeout: 60_000 }, (err) => {
   if (!err) {
-    exec("yt-dlp --version", (err, stdout) => {
-      if (!err) logger.info(`[startup] yt-dlp updated to: ${stdout.trim()}`);
+    exec(`${ytdlpCmd} --version`, (vErr, stdout) => {
+      if (!vErr) logger.info(`[startup] yt-dlp updated to: ${stdout.trim()}`);
     });
   } else {
-    logger.warn(`[startup] yt-dlp self-update failed, trying pip3 --no-cache-dir: ${err.message}`);
-    exec("pip3 uninstall -y yt-dlp-youtube-oauth2 --break-system-packages; pip3 install -U yt-dlp curl-cffi --break-system-packages --no-cache-dir", { timeout: 120_000 }, (pipErr) => {
-      if (!pipErr) {
-        exec("yt-dlp --version", (err, stdout) => {
-          if (!err) logger.info(`[startup] yt-dlp pip-updated to: ${stdout.trim()}`);
-        });
-      } else {
-        logger.error(`[startup] All update methods failed: ${pipErr.message}`);
-      }
-    });
+    logger.warn(`[startup] yt-dlp self-update: ${err.message}`);
+    if (process.platform !== "win32") {
+      exec("pip3 uninstall -y yt-dlp-youtube-oauth2 --break-system-packages; pip3 install -U yt-dlp curl-cffi --break-system-packages --no-cache-dir", { timeout: 120_000 }, (pipErr) => {
+        if (!pipErr) {
+          exec(`${ytdlpCmd} --version`, (vErr, stdout) => {
+            if (!vErr) logger.info(`[startup] yt-dlp pip-updated to: ${stdout.trim()}`);
+          });
+        } else {
+          logger.error(`[startup] All update methods failed: ${pipErr.message}`);
+        }
+      });
+    }
   }
 });
 
@@ -41,13 +44,10 @@ if (process.env.YOUTUBE_COOKIES) {
   }
 }
 
-
 const PORT = process.env.PORT || 5000;
 
 const httpServer = http.createServer(app);
 initWS(httpServer);
-
-
 
 httpServer.listen(PORT, () => {
   logger.info(`Server running on port ${PORT} [${process.env.NODE_ENV}]`);

@@ -49,11 +49,21 @@ app.use(compression({
 }));
 
 // ── CORS ────────────────────────────────────────────────────
-const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000").split(",");
-allowedOrigins.push("https://snaptio.vercel.app"); // Explicitly allow new domain
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim());
+allowedOrigins.push("https://snaptio.vercel.app");
+
 app.use(cors({
   origin: (origin, cb) => {
-    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+    if (!origin) return cb(null, true);
+    if (
+      process.env.NODE_ENV === "development" &&
+      (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin))
+    ) {
+      return cb(null, true);
+    }
+    if (allowedOrigins.includes(origin)) return cb(null, true);
     cb(new Error("Not allowed by CORS"));
   },
   credentials: true,

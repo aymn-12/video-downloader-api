@@ -5,17 +5,42 @@ import { v4 as uuid } from "uuid";
 import { logger }     from "../../utils/logger.js";
 import { AppError }   from "../../utils/AppError.js";
 import { isNSFW }     from "../../utils/nsfwFilter.js";
-
 import ffmpegStatic   from "ffmpeg-static";
+import { hasOAuthToken, OAUTH_TOKEN_PATH } from '../../utils/setupOAuth.js';
 
-const YTDLP  = process.env.YTDLP_PATH ? path.resolve(process.env.YTDLP_PATH) : "yt-dlp";
-const TMPDIR = process.env.TEMP_DIR   ? path.resolve(process.env.TEMP_DIR) : path.resolve("./temp/downloads");
+export const resolveYtDlp = () => {
+  if (process.env.YTDLP_PATH && fs.existsSync(path.resolve(process.env.YTDLP_PATH))) {
+    return path.resolve(process.env.YTDLP_PATH);
+  }
+  const localExe = path.resolve(process.cwd(), "yt-dlp.exe");
+  if (fs.existsSync(localExe)) {
+    return localExe;
+  }
+  return process.env.YTDLP_PATH || "yt-dlp";
+};
 
-// Cookies file — resolved from process working directory (where server.js writes it)
+export const resolveFFmpeg = () => {
+  const localExe = path.resolve(process.cwd(), "ffmpeg.exe");
+  if (fs.existsSync(localExe)) return localExe;
+
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+
+  try {
+    if (ffmpegStatic && fs.existsSync(ffmpegStatic)) {
+      return ffmpegStatic;
+    }
+  } catch {}
+
+  return null;
+};
+
+const TMPDIR = process.env.TEMP_DIR ? path.resolve(process.env.TEMP_DIR) : path.resolve("./temp/downloads");
+
+// Cookies file - resolved from process working directory
 const COOKIES_PATH = path.join(process.cwd(), "cookies.txt");
 const hasCookies = () => fs.existsSync(COOKIES_PATH);
-
-import { hasOAuthToken, OAUTH_TOKEN_PATH } from '../../utils/setupOAuth.js';
 
 const fetchRemotePoToken = async () => {
   const url = process.env.POT_SERVICE_URL;
@@ -33,8 +58,7 @@ const fetchRemotePoToken = async () => {
 
 const buildYtArgs = async () => {
   const args = [
-    "--extractor-args",
-    "youtube:player_client=web,web_embedded",
+    "--js-runtimes", "node",
     "--no-warnings",
     "--socket-timeout", "15",
   ];
@@ -44,13 +68,6 @@ const buildYtArgs = async () => {
     args.push(
       "--extractor-args",
       `youtube:player_client=ios,web,web_embedded;visitor_data=${tokens.visitorData};po_token=web+${tokens.poToken}`
-    );
-  } else {
-    // Fallback if no remote token
-    logger.warn('[yt-dlp] No remote PO token available, falling back to ios client');
-    args.push(
-      "--extractor-args",
-      "youtube:player_client=ios,web_embedded"
     );
   }
 
@@ -90,7 +107,7 @@ export const getVideoInfo = (url) =>
       "--no-warnings",
       "--no-check-certificate",
       "--extractor-retries", "1",
-      "--socket-timeout", "10"
+      "--socket-timeout", "15"
     ];
     if (isYouTube) {
       args.push(...(await buildYtArgs()));
@@ -101,7 +118,7 @@ export const getVideoInfo = (url) =>
     if (hasCookies()) args.push("--cookies", COOKIES_PATH);
     args.push(url);
 
-    const proc = spawn(YTDLP, args);
+    const proc = spawn(resolveYtDlp(), args);
     const ttl = setTimeout(() => {
       proc.kill();
       reject(new AppError("Video info fetch timed out. The platform may be slow or blocking requests.", 504));
@@ -181,20 +198,22 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     } else if (opts.quality) {
       const heightMatch = opts.quality.match(/(\d+)p?/);
       if (heightMatch && heightMatch[1]) {
-        // Proper fallback chain: try specific height, then any best video+audio, then best combined
-        fmt = `bestvideo[height<=${heightMatch[1]}]+bestaudio/bestvideo*+bestaudio/best`;
+        const h = heightMatch[1];
+        // If ffmpeg is present: bestvideo[height<=h]+bestaudio/best[height<=h]/best
+        // If ffmpeg is not present: fallback to best combined stream with height <= h, then best
+        const ffmpegFound = !!resolveFFmpeg();
+        fmt = ffmpegFound
+          ? `bestvideo[height<=${h}]+bestaudio/bestvideo*+bestaudio/best[height<=${h}]/best`
+          : `best[height<=${h}]/bestvideo[height<=${h}]+bestaudio/best`;
       }
     }
-    // Note: formatId is intentionally NOT used here anymore.
-    // YouTube format IDs expire quickly — using quality-based selection is more reliable.
 
-
+    const ffmpegPath = resolveFFmpeg();
     const isYouTube = /youtu\.?be/.test(url);
     const args = [
       "--no-playlist",
       "-f", fmt,
       "--merge-output-format", opts.quality === "audio" ? "mp3" : "mp4",
-      "--ffmpeg-location", ffmpegStatic,
       "--concurrent-fragments", "4",
       "--newline",
       "--no-warnings",
@@ -203,6 +222,10 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
       "--socket-timeout", "15",
       "-o", outTpl,
     ];
+
+    if (ffmpegPath) {
+      args.push("--ffmpeg-location", ffmpegPath);
+    }
 
     if (isYouTube) {
       args.push(...(await buildYtArgs()));
@@ -222,7 +245,7 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
     let finalFile = "";
     let title     = id;
     let dlErrOut  = "";
-    const proc    = spawn(YTDLP, args);
+    const proc    = spawn(resolveYtDlp(), args);
     const ttl = setTimeout(() => {
       proc.kill();
       reject(new AppError("Download timed out. The video may be too long or the server is busy.", 504));
@@ -275,6 +298,17 @@ export const downloadVideo = (url, opts = {}, onProgress) =>
         }
         return reject(new AppError(errMsg, 503));
       }
+
+      if (!finalFile) {
+        try {
+          const files = fs.readdirSync(TMPDIR);
+          const matched = files.find(f => f.startsWith(id) && !f.endsWith(".part") && !f.endsWith(".ytdl"));
+          if (matched) {
+            finalFile = path.join(TMPDIR, matched);
+          }
+        } catch {}
+      }
+
       if (!finalFile)
         return reject(new AppError("Output file not found after download", 500));
 
